@@ -1,0 +1,30 @@
+# moosa.tv NetLab
+
+A first-person 3D network simulator. Walk into an office and its server room, plug in Cat6 and fiber cables, configure routers and switches from a real-feeling command line, watch every packet travel, and close help-desk tickets.
+
+**Play it:** https://ziakhan029-hub.github.io/moosa-tv-netlab/
+
+## What's inside
+
+- **Devices:** ISP fiber terminal, firewall, router, Layer 3 core switch, two access switches (24 RJ45 + SFP fiber ports), DNS/DHCP server, web server, staff PCs, guest kiosk, printer, ceiling Wi-Fi access point and a laptop.
+- **Network engine:** Ethernet switching with MAC learning, VLANs and 802.1Q trunks, inter-VLAN routing, ARP, static routes, DHCP with relay, DNS, HTTP, ping and traceroute, NAT/PAT, access lists, a stateful firewall and Wi-Fi with a password.
+- **Two command lines:** a Cisco IOS-style CLI on routers and switches (`enable`, `conf t`, `show ip int brief`, `?` help, Tab completion) and a Windows-style prompt on PCs (`ipconfig /renew`, `ping`, `tracert`, `nslookup`, `curl`).
+- **See the traffic:** packets move along the real cables in 3D, on a live logical map (M) and in a packet capture (P) with each layer decoded.
+- **8 tickets + free play:** cabling, CLI basics, VLANs, routing and NAT, DNS, Wi-Fi, ACL security and fiber trunks. Goals tick off as you meet them.
+- **AI mentor (H):** a side chat that reads your live network and answers in English or Urdu. It needs Claude; on this GitHub Pages copy it falls back to built-in checks and hints.
+
+## Controls
+
+`W A S D` walk · mouse look · click use · `E` open a device · `1–4` tools (hand, Cat6, fiber, tester) · `M` map · `P` packets · `H` mentor · `Esc` close
+
+## Build
+
+No dependencies. The source is split into `src/` (engine, scenario, CLI, WebGL2 renderer, world, UI). Run:
+
+```sh
+./build.sh
+```
+
+It writes `index.html` (this page) and `dist/netlab.html` (the Claude artifact version).
+
+Graphics are a hand-written WebGL2 renderer: shadow maps, HDR bloom, ACES tone mapping and procedural materials. Everything is built in code; there are no 3D model files.

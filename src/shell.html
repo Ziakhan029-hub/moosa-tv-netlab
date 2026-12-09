@@ -1,0 +1,61 @@
+<title>NetLab</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>/*CSS*/</style>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <symbol id="i-hand" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M8 12V5.5a1.5 1.5 0 0 1 3 0V11m0-6.5a1.5 1.5 0 0 1 3 0V11m0-5a1.5 1.5 0 0 1 3 0v6.5m0-3a1.5 1.5 0 0 1 3 0V15a7 7 0 0 1-7 7h-1.5a6 6 0 0 1-4.7-2.3L4 15.2a1.6 1.6 0 0 1 2.5-2L8 15"/></symbol>
+ <symbol id="i-cu" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" d="M7 3h10v9H7zM9 12v3h6v-3M12 15v6"/><path stroke="currentColor" stroke-width="1.4" d="M9.5 5.5v3M12 5.5v3M14.5 5.5v3"/></symbol>
+ <symbol id="i-fiber" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" d="M6 3h5v8H6zM13 3h5v8h-5zM8.5 11v4M15.5 11v4M8.5 15c0 4 7 4 7 0M12 18v3"/></symbol>
+ <symbol id="i-tester" viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="8.5" y="5" width="7" height="5" rx="1" fill="currentColor" opacity=".35"/><circle cx="9.5" cy="14" r="1.2" fill="currentColor"/><circle cx="14.5" cy="14" r="1.2" fill="currentColor"/><path d="M9 18h6" stroke="currentColor" stroke-width="1.7"/></symbol>
+ <symbol id="i-router" viewBox="0 0 24 24"><ellipse cx="12" cy="9" rx="9" ry="3.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path fill="none" stroke="currentColor" stroke-width="1.6" d="M3 9v6c0 1.9 4 3.5 9 3.5s9-1.6 9-3.5V9"/><path fill="none" stroke="currentColor" stroke-width="1.4" d="M8 8.2l2 1.4M16 8.2l-2 1.4M10.5 7.2h3"/></symbol>
+ <symbol id="i-switch" viewBox="0 0 24 24"><rect x="2.5" y="7" width="19" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path stroke="currentColor" stroke-width="1.4" d="M6 10.5h2M10 10.5h2M14 10.5h2M6 13.5h2M10 13.5h2M14 13.5h2"/><circle cx="19" cy="12" r="1" fill="currentColor"/></symbol>
+ <symbol id="i-fw" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.6" d="M3 5h18v14H3zM3 9.7h18M3 14.3h18M9 5v4.7M15 9.7v4.6M9 14.3V19"/></symbol>
+ <symbol id="i-ap" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M5 9a10 10 0 0 1 14 0M8 12a6 6 0 0 1 8 0"/><circle cx="12" cy="15" r="1.6" fill="currentColor"/><path stroke="currentColor" stroke-width="1.6" d="M6 20h12"/></symbol>
+ <symbol id="i-pc" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path stroke="currentColor" stroke-width="1.6" d="M9 20h6M12 16v4"/></symbol>
+ <symbol id="i-laptop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="10" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path fill="none" stroke="currentColor" stroke-width="1.6" d="M2.5 18.5h19l-2-3.5h-15z"/></symbol>
+ <symbol id="i-server" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="7.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="4" y="13.5" width="16" height="7.5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="8" cy="6.7" r="1" fill="currentColor"/><circle cx="8" cy="17.2" r="1" fill="currentColor"/></symbol>
+ <symbol id="i-printer" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" d="M7 8V3h10v5M5 8h14a2 2 0 0 1 2 2v6h-4M7 16H3v-6a2 2 0 0 1 2-2M7 13h10v8H7z"/></symbol>
+ <symbol id="i-isp" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.6"/><path fill="none" stroke="currentColor" stroke-width="1.3" d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol>
+</svg>
+<div id="app">
+ <canvas id="gl" aria-label="3D office network"></canvas>
+ <div id="nogl" class="nogl" hidden><h2>3D graphics are off</h2><p>NetLab needs WebGL 2. Turn on hardware acceleration in your browser settings, or open it in a current Chrome, Edge, Safari or Firefox.</p></div>
+ <div id="hud">
+  <div id="xh" aria-hidden="true"></div>
+  <div id="hover" hidden></div>
+  <section id="ticket" hidden></section>
+  <button id="tkMin" class="tkmin" aria-label="Collapse ticket">▾</button>
+  <nav id="topbar"><button id="bMis">Tickets</button><button id="bMap">Map <kbd>M</kbd></button><button id="bCap">Packets <kbd>P</kbd></button><button id="bAi" class="ai">Mentor <kbd>H</kbd></button><button id="bSet" aria-label="Settings">⚙</button></nav>
+  <div id="carry" hidden></div>
+  <div id="hotbar"></div>
+  <div id="tester" hidden></div>
+  <div id="toast" class="toast" role="status"></div>
+  <div id="joy" class="joy" aria-hidden="true"><i></i></div>
+  <div class="tbtns"><button id="tOpen">Open</button><button id="tUse" class="pri">Use</button></div>
+ </div>
+ <aside id="panel" hidden></aside>
+ <section id="map" class="ov" hidden><header><h2>Logical map</h2><div class="leg"><span><i style="background:#2e7ad1"></i>Cat6</span><span><i style="background:#f29a1d"></i>Fiber</span><span><i class="dash"></i>Wi-Fi</span><span><i style="background:#ff453a"></i>Down</span><span class="sep"></span><span><i class="p" style="background:#ffbf26"></i>ARP</span><span><i class="p" style="background:#34d4ff"></i>ICMP</span><span><i class="p" style="background:#c07bff"></i>DHCP</span><span><i class="p" style="background:#5b8cff"></i>DNS</span><span><i class="p" style="background:#40e070"></i>HTTP</span></div><button class="x" id="mapx" aria-label="Close map">✕</button></header>
+  <div class="mapbox"><svg id="msvg" viewBox="0 0 1000 620" preserveAspectRatio="xMidYMid meet"></svg></div><p class="note">Click a device to open it. Packets move here at the same moment they move along the real cables.</p></section>
+ <section id="cap" hidden><header><h2>Packet capture</h2><div id="capf" class="seg2"><button data-f="all" class="on">All</button><button data-f="arp">ARP</button><button data-f="icmp">ICMP</button><button data-f="dhcp">DHCP</button><button data-f="dns">DNS</button><button data-f="http">HTTP</button><button data-f="drop">Drops</button></div>
+  <div id="spd" class="seg2"><button data-s="slow">Slow</button><button data-s="normal">Normal</button><button data-s="fast">Fast</button></div><button id="capclear" class="sm">Clear</button><button class="x" id="capx" aria-label="Close capture">✕</button></header>
+  <div class="capbody"><ol id="caplist"></ol><div id="capdet"><p class="mut">Pick a packet to see its layers.</p></div></div></section>
+ <aside id="ai" hidden><header><h2>Network mentor</h2><button class="x" id="aix" aria-label="Close mentor">✕</button></header><div id="aichat"></div>
+  <div id="aiq"><button>Why does my ping fail?</button><button>What should I do next?</button><button>Explain VLANs simply</button></div>
+  <form id="aif"><input id="aiin" placeholder="Ask in English or Urdu…" autocomplete="off" aria-label="Question"><button class="pri">Ask</button></form></aside>
+ <section id="missions" class="ov2" hidden></section>
+ <section id="settings" class="ov2" hidden></section>
+ <section id="win" class="ov2" hidden></section>
+ <section id="start">
+  <div class="sbox">
+   <div class="brand"><span class="dotg"></span>moosa.tv</div>
+   <h1>NetLab</h1>
+   <p class="lead">Walk into a working office network in first person. Plug real cables, type real router commands, watch every packet fly, and close help-desk tickets.</p>
+   <div class="feats"><span>Routers, L3 core, access switches, firewall, Wi-Fi, servers</span><span>Cisco-style CLI and Windows command prompt</span><span>VLANs, DHCP relay, DNS, NAT, ACLs, fiber trunks</span><span>AI mentor that sees your live network</span></div>
+   <button id="playBtn" class="play">Start your first shift</button><p class="prog" id="progTxt"></p>
+   <p class="keys"><kbd>W A S D</kbd> walk <kbd>Mouse</kbd> look <kbd>Click</kbd> use <kbd>E</kbd> open <kbd>1–4</kbd> tools <kbd>M</kbd> map</p>
+  </div>
+  <div class="slist"><h2>Tickets</h2><div id="startList"></div></div>
+ </section>
+</div>
+<script>/*JS*/</script>

@@ -1,0 +1,388 @@
+/* ===== APP: game loop, FPV controls, HUD, panels, map, capture, missions, AI mentor ===== */
+(()=>{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const N=NL.n2ip,I=NL.ip2n,S=NL.S;
+const store={get(k,d){try{const v=localStorage.getItem('netlab-'+k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem('netlab-'+k,JSON.stringify(v))}catch(e){}}};
+const CFG=Object.assign({quality:'high',speed:'normal',sens:1,invert:false,sound:true},store.get('cfg',{}));
+const prog=store.get('progress',{});
+const SPEEDS={slow:.9,normal:.38,fast:.1};
+const st={tool:'hand',pending:null,hover:null,panel:null,tab:null,mission:null,hintI:0,started:false,locked:false,drag:null,keys:{},yaw:-Math.PI/2,pitch:-.05,pos:[21.5,1.65,7.2],vel:[0,0],bob:0,t:0,lastPick:null,undo:null,mapOpen:false,capOpen:false,aiOpen:false,capFilter:'all',capSel:null,touch:false,introT:0};
+const cam={pos:[0,1.65,0],yaw:0,pitch:0,fov:1.2};
+const cv=$('#gl');
+
+/* ---------- boot ---------- */
+const glOk=GFX.init(cv);
+if(!glOk){$('#nogl').hidden=false}
+GFX.quality(qualityOf(CFG.quality));
+function qualityOf(q){return q==='low'?{scale:.7,msaa:false,bloom:false,shadow:1024}:q==='medium'?{scale:.85,msaa:true,bloom:true,shadow:1024}:{scale:1,msaa:true,bloom:true,shadow:2048}}
+NL.S.hop=SPEEDS[CFG.speed]||.38;
+
+function settle(sec){const h=S.hop;S.hop=.01;S.capOff=true;for(let i=0;i<sec*40;i++)NL.tick(.025);S.hop=h;S.capOff=false;S.vis=[];S.cap=[];S.log=[]}
+function loadMission(id){const m=SC.MISSIONS.find(x=>x.id===id)||SC.MISSIONS[SC.MISSIONS.length-1];st.mission=m;st.hintI=0;st.done=false;
+ SC.build();settle(6);m.setup();settle(.3);for(const d of S.devs){d.term=[];d.sess=null;d.browser=null}
+ S.flags={};st.pending=null;closePanel();WORLD.build();renderTicket();drawBoard();toast(`Mission: ${m.title}`,'info');
+ const spawn=m.spawn||[21.5,1.65,7.2];st.pos=spawn.slice();st.yaw=-Math.PI/2;st.pitch=-.05;store.set('last',id)}
+NL.on((type)=>{if(type==='links'){needCables=true;drawBoardSoon()}if(type==='cfg'||type==='dhcp'||type==='flags')checkSoon();if(type==='rename')renderTicket()});
+let needCables=false,boardT=0,checkT=0;const drawBoardSoon=()=>{boardT=.4},checkSoon=()=>{checkT=Math.min(checkT,.15)||.15};
+
+/* ---------- audio ---------- */
+let AC=null,hum=null,humG=null;
+function audio(){if(AC||!CFG.sound)return;try{AC=new (window.AudioContext||window.webkitAudioContext)();const n=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate),d=n.getChannelData(0);let l=0;for(let i=0;i<d.length;i++){l=(l+.02*(Math.random()*2-1))/1.02;d[i]=l*3.5}
+ hum=AC.createBufferSource();hum.buffer=n;hum.loop=true;const lp=AC.createBiquadFilter();lp.type='lowpass';lp.frequency.value=380;humG=AC.createGain();humG.gain.value=0;hum.connect(lp).connect(humG).connect(AC.destination);hum.start();
+ const o=AC.createOscillator();o.frequency.value=118;const og=AC.createGain();og.gain.value=.006;o.connect(og).connect(humG);o.start()}catch(e){AC=null}}
+function sfx(kind){if(!AC||!CFG.sound)return;const t=AC.currentTime;const o=AC.createOscillator(),g=AC.createGain();o.connect(g).connect(AC.destination);
+ const P={plug:[1400,.04,.18],unplug:[600,.06,.14],ok:[880,.18,.08],err:[180,.18,.1],step:[90,.05,.05],done:[660,.5,.08]}[kind]||[500,.05,.05];
+ o.type=kind==='step'?'sine':'triangle';o.frequency.setValueAtTime(P[0],t);if(kind==='ok'||kind==='done')o.frequency.exponentialRampToValueAtTime(P[0]*1.5,t+P[1]);if(kind==='plug')o.frequency.exponentialRampToValueAtTime(300,t+P[1]);
+ g.gain.setValueAtTime(P[2],t);g.gain.exponentialRampToValueAtTime(.0001,t+P[1]);o.start(t);o.stop(t+P[1]+.02)}
+
+/* ---------- toast & hints ---------- */
+let toastT=null;function toast(msg,kind){const el=$('#toast');el.textContent=msg;el.className='toast show '+(kind||'');clearTimeout(toastT);toastT=setTimeout(()=>el.className='toast',kind==='err'?4800:3200)}
+
+/* ---------- controls ---------- */
+const TOOLS=[['hand','Hand','Open devices, unplug cables'],['cu','Cat6 cable','Copper RJ45 patch cable'],['fiber','Fiber','LC fiber for SFP ports'],['tester','Tester','Check a port']];
+function setTool(t){st.tool=t;if(t!=='cu'&&t!=='fiber')st.pending=null;$$('#hotbar .slot').forEach(b=>b.classList.toggle('on',b.dataset.t===t))}
+$('#hotbar').innerHTML=TOOLS.map(([k,n,h],i)=>`<button class="slot" data-t="${k}" title="${h}"><span class="key">${i+1}</span><svg class="ico"><use href="#i-${k}"/></svg><span class="nm">${n}</span></button>`).join('');
+$$('#hotbar .slot').forEach(b=>b.onclick=e=>{e.stopPropagation();setTool(b.dataset.t)});setTool('hand');
+const anyOverlay=()=>st.panel||st.mapOpen||st.capOpen||st.aiOpen||!st.started||!$('#missions').hidden||!$('#settings').hidden;
+function lock(){if(anyOverlay()||st.touch)return;audio();try{const p=cv.requestPointerLock&&cv.requestPointerLock({unadjustedMovement:false});if(p&&p.catch)p.catch(()=>{st.noLock=true})}catch(e){st.noLock=true}}
+document.addEventListener('pointerlockchange',()=>{st.locked=document.pointerLockElement===cv;$('#app').classList.toggle('locked',st.locked);if(!st.locked)st.keys={}});
+document.addEventListener('pointerlockerror',()=>{st.noLock=true;toast('Mouse lock is blocked here: drag to look, click to use.','info')});
+cv.addEventListener('mousedown',e=>{if(anyOverlay())return;audio();if(!st.locked&&!st.noLock&&e.button===0){lock();return}st.drag={x:e.clientX,y:e.clientY,moved:0,b:e.button}});
+window.addEventListener('mousemove',e=>{if(st.locked){look(e.movementX,e.movementY)}else if(st.drag){const dx=e.clientX-st.drag.x,dy=e.clientY-st.drag.y;st.drag.moved+=Math.abs(dx)+Math.abs(dy);st.drag.x=e.clientX;st.drag.y=e.clientY;look(dx*1.4,dy*1.4)}});
+window.addEventListener('mouseup',e=>{if(st.locked){use(e.button)}else if(st.drag){if(st.drag.moved<6)use(st.drag.b);st.drag=null}});
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+function look(dx,dy){const s=.0022*CFG.sens;st.yaw+=dx*s;st.pitch-=dy*s*(CFG.invert?-1:1);st.pitch=Math.max(-1.45,Math.min(1.45,st.pitch))}
+const typing=()=>{const a=document.activeElement;return a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT'||a.isContentEditable)};
+window.addEventListener('keydown',e=>{if(typing()){if(e.key==='Escape')document.activeElement.blur();return}const k=e.key.toLowerCase();
+ if(k==='escape'){if(st.panel)closePanel();else if(st.mapOpen)toggleMap(false);else if(st.capOpen)toggleCap(false);else if(st.aiOpen)toggleAi(false);else if(!$('#missions').hidden)$('#missions').hidden=true;else if(!$('#settings').hidden)$('#settings').hidden=true;return}
+ if(!st.started)return;
+ if(k==='m'){toggleMap();return}if(k==='p'){toggleCap();return}if(k==='h'){toggleAi();return}
+ if(st.panel||st.mapOpen)return;
+ st.keys[k]=true;if(['1','2','3','4'].includes(k))setTool(TOOLS[+k-1][0]);if(k==='e'&&st.hover)openPanel(st.hover.dev);if(k==='q'){st.pending=null;toast('Cable dropped.')}
+ if(k==='z'&&st.undo){const u=st.undo;st.undo=null;const er=NL.connect(u.a,u.b,u.kind);if(!er){toast('Cable put back.');sfx('plug')}}
+ if(k==='g'){const nx=st.mission&&st.mission.hints;if(nx)showHint()}
+ if([' ','arrowup','arrowdown','arrowleft','arrowright'].includes(k))e.preventDefault()});
+window.addEventListener('keyup',e=>{st.keys[e.key.toLowerCase()]=false});
+window.addEventListener('blur',()=>{st.keys={}});
+
+function use(button){if(!st.started||anyOverlay())return;const h=st.hover;
+ if(button===2){if(st.pending){st.pending=null;toast('Cable dropped.');return}if(h&&h.port&&h.port.ifc.link)unplug(h.port);return}
+ if(!h)return;
+ if(st.tool==='hand'){if(h.port&&h.port.ifc.link){unplug(h.port);return}openPanel(h.dev);return}
+ if(st.tool==='tester'){if(h.port)tester(h.port);else openPanel(h.dev);return}
+ if(!h.port){if(st.pending)toast('Aim at a port to plug the other end in.');else openPanel(h.dev);return}
+ const P=h.port,f=P.ifc;
+ if(!st.pending){if(f.link){toast(`${f.dev.name} ${f.name} already has a cable. Hold the hand (1) and click it to unplug.`,'err');sfx('err');return}
+  if(f.kind!==st.tool){toast(st.tool==='fiber'?`${f.name} is an RJ45 copper port. Fiber needs an SFP port.`:`${f.name} is an SFP fiber port. Use the fiber cable (3).`,'err');sfx('err');return}
+  st.pending=P;sfx('plug');toast(`Cable plugged into ${f.dev.name} ${f.name}. Now click the port at the other end.`);return}
+ if(P===st.pending){st.pending=null;sfx('unplug');toast('Cable removed.');return}
+ const er=NL.connect(st.pending.ifc,f,st.tool);if(er){toast(er,'err');sfx('err');return}
+ sfx('plug');toast(`Connected ${st.pending.ifc.dev.name} ${st.pending.ifc.name} ⇄ ${f.dev.name} ${f.name}`,'ok');st.pending=null;checkSoon()}
+function unplug(P){const f=P.ifc,o=NL.peer(f);st.undo={a:f,b:o,kind:f.link.kind};NL.disconnect(f);sfx('unplug');toast(`Unplugged ${f.dev.name} ${f.name} ⇄ ${o.dev.name} ${o.name}. Press Z to undo.`)}
+function tester(P){const f=P.ifc,o=NL.peer(f),up=NL.linkUp(f);const rows=[['Port',`${f.dev.name} ${f.name}`],['Type',f.kind==='fiber'?'SFP fiber (1000BASE-SX)':'RJ45 copper'],['Link',f.link?(up?'UP':'DOWN (other end shut?)'):'No cable'],
+ ['Admin',f.admin?'enabled':'shutdown'],o?['Other end',`${o.dev.name} ${o.name}`]:null,f.sw?['Switchport',f.sw.mode==='trunk'?'trunk (802.1Q)':'access VLAN '+f.sw.vlan+(f.dev.vlans.has(f.sw.vlan)?'':' (VLAN missing!)')]:null,
+ f.ip?['IP',N(f.ip)+'/'+NL.mask2len(f.mask)]:null,['Counters',`${f.rx} in · ${f.tx} out`]].filter(Boolean);
+ $('#tester').innerHTML=`<div class="tt-h">Cable tester</div>`+rows.map(r=>`<div class="tt-r"><span>${esc(r[0])}</span><b>${esc(r[1])}</b></div>`).join('');$('#tester').hidden=false;clearTimeout(st.testT);st.testT=setTimeout(()=>$('#tester').hidden=true,6000)}
+
+/* touch */
+if(matchMedia('(pointer:coarse)').matches){st.touch=true;$('#app').classList.add('touch')}
+{const pad=$('#joy'),nub=$('#joy i');let jid=null,jc=null,lid=null,lp=null;
+ cv.addEventListener('touchstart',e=>{audio();for(const t of e.changedTouches){if(lid===null){lid=t.identifier;lp={x:t.clientX,y:t.clientY,x0:t.clientX,y0:t.clientY,t:performance.now()}}}},{passive:true});
+ cv.addEventListener('touchmove',e=>{for(const t of e.changedTouches)if(t.identifier===lid){look((t.clientX-lp.x)*2,(t.clientY-lp.y)*2);lp.x=t.clientX;lp.y=t.clientY}},{passive:true});
+ cv.addEventListener('touchend',e=>{for(const t of e.changedTouches)if(t.identifier===lid){if(Math.hypot(t.clientX-lp.x0,t.clientY-lp.y0)<10&&performance.now()-lp.t<300)use(0);lid=null}},{passive:true});
+ pad.addEventListener('touchstart',e=>{e.preventDefault();const t=e.changedTouches[0];jid=t.identifier;const r=pad.getBoundingClientRect();jc={x:r.left+r.width/2,y:r.top+r.height/2}},{passive:false});
+ pad.addEventListener('touchmove',e=>{e.preventDefault();for(const t of e.changedTouches)if(t.identifier===jid){let dx=(t.clientX-jc.x)/50,dy=(t.clientY-jc.y)/50;const l=Math.hypot(dx,dy);if(l>1){dx/=l;dy/=l}st.joy=[dx,dy];nub.style.transform=`translate(${dx*34}px,${dy*34}px)`}},{passive:false});
+ pad.addEventListener('touchend',e=>{jid=null;st.joy=null;nub.style.transform=''});
+ $('#tUse').onclick=()=>use(0);$('#tOpen').onclick=()=>{if(st.hover)openPanel(st.hover.dev)}}
+
+/* ---------- movement ---------- */
+function move(dt){let fx=0,fz=0;const k=st.keys;if(k.w||k.arrowup)fz+=1;if(k.s||k.arrowdown)fz-=1;if(k.a||k.arrowleft)fx-=1;if(k.d||k.arrowright)fx+=1;if(st.joy){fx+=st.joy[0];fz-=st.joy[1]}
+ const sp=(k.shift?4.6:2.5);const l=Math.hypot(fx,fz);const fwd=[Math.sin(st.yaw),-Math.cos(st.yaw)],rt=[Math.cos(st.yaw),Math.sin(st.yaw)];
+ let tx=0,tz=0;if(l>0){const n=Math.min(1,l);tx=(fwd[0]*fz+rt[0]*fx)/l*sp*n;tz=(fwd[1]*fz+rt[1]*fx)/l*sp*n}
+ const a=1-Math.exp(-dt*10);st.vel[0]+=(tx-st.vel[0])*a;st.vel[1]+=(tz-st.vel[1])*a;
+ st.pos[0]+=st.vel[0]*dt;st.pos[2]+=st.vel[1]*dt;WORLD.collide(st.pos,.28);
+ const spd=Math.hypot(st.vel[0],st.vel[1]);const pb=st.bob;st.bob+=spd*dt*2.2;if(Math.floor(pb/Math.PI)!==Math.floor(st.bob/Math.PI)&&spd>1)sfx('step')}
+
+/* ---------- HUD hover ---------- */
+function hoverText(h){if(!h)return '';const d=h.dev;
+ if(h.port){const f=h.port.ifc,o=NL.peer(f);const up=NL.linkUp(f);
+  const bits=[f.kind==='fiber'?'SFP fiber':'RJ45',f.sw?(f.sw.mode==='trunk'?'trunk':'VLAN '+f.sw.vlan):f.ip?N(f.ip)+'/'+NL.mask2len(f.mask):'',o?`→ ${o.dev.name} ${o.name}`:'empty'].filter(Boolean);
+  const act=st.tool==='hand'?(f.link?'Click: unplug':'E: open device'):st.tool==='tester'?'Click: test port':st.pending?(st.pending===h.port?'Click: remove cable':'Click: plug other end'):(f.link?'Port in use':'Click: plug cable');
+  return `<div class="hv-t"><i class="dot ${f.link?(up?'g':'a'):'o'}"></i>${esc(d.name)} <b>${esc(f.name)}</b></div><div class="hv-s">${esc(bits.join(' · '))}</div><div class="hv-k">${act}</div>`}
+ const ip=NL.l3ifs(d).filter(f=>f.ip).map(f=>N(f.ip)).slice(0,2).join(', ');
+ return `<div class="hv-t">${esc(d.name)}</div><div class="hv-s">${esc(d.model)}${ip?' · '+esc(ip):''}</div><div class="hv-k">E or click: open</div>`}
+let lastHover='';
+function hud(){const h=st.hover;const html=hoverText(h);if(html!==lastHover){$('#hover').innerHTML=html;$('#hover').hidden=!html;lastHover=html}
+ $('#xh').className=h?(h.port?'port':'dev'):'';const p=st.pending;$('#carry').hidden=!p;if(p)$('#carry').innerHTML=`<span class="cbl ${st.tool}"></span>Carrying ${st.tool==='fiber'?'fiber':'Cat6'} from <b>${esc(p.ifc.dev.name)} ${esc(p.ifc.name)}</b> · right-click or Q to drop`}
+
+/* ---------- device panel ---------- */
+const TYPE_ICON={router:'router',l3switch:'switch',switch:'switch',firewall:'fw',ap:'ap',pc:'pc',laptop:'laptop',server:'server',printer:'printer',isp:'isp'};
+function tabsFor(d){const t=d.type;if(t==='router'||t==='switch'||t==='l3switch')return['Terminal','Ports','Info'];if(t==='firewall')return['Rules','Ports'];if(t==='ap')return['Wireless','Ports'];
+ if(t==='pc')return['Terminal','IP settings','Browser','Ports'];if(t==='laptop')return['Wi-Fi','Terminal','IP settings','Browser'];if(t==='server')return['Services','IP settings','Terminal','Ports'];if(t==='printer')return['IP settings','Ports'];return['Info','Ports']}
+function openPanel(d,tab){if(!d)return;if(document.pointerLockElement)document.exitPointerLock();st.panel=d;const tabs=tabsFor(d);st.tab=tab&&tabs.includes(tab)?tab:tabs[0];$('#panel').hidden=false;$('#app').classList.add('pan');renderPanel();S.flags['open:'+d.name]=true}
+function closePanel(){st.panel=null;$('#panel').hidden=true;$('#app').classList.remove('pan')}
+function renderPanel(){const d=st.panel;if(!d)return;const tabs=tabsFor(d);const up=d.ifs.some(f=>NL.linkUp(f));
+ $('#panel').innerHTML=`<header><svg class="dico"><use href="#i-${TYPE_ICON[d.type]}"/></svg><div class="pt"><h2>${esc(d.name)}</h2><p>${esc(d.model)}</p></div><span class="chip ${up?'g':'r'}">${up?'online':'offline'}</span><button class="x" id="pclose" aria-label="Close">✕</button></header>
+ <nav class="tabs">${tabs.map(t=>`<button class="${t===st.tab?'on':''}" data-tab="${t}">${t}</button>`).join('')}</nav><div class="pbody" id="pbody"></div>`;
+ $('#pclose').onclick=closePanel;$$('#panel .tabs button').forEach(b=>b.onclick=()=>{st.tab=b.dataset.tab;renderPanel()});
+ const B=$('#pbody');({Terminal:termTab,Ports:portsTab,Info:infoTab,'IP settings':ipTab,Browser:browserTab,'Wi-Fi':wifiTab,Services:svcTab,Rules:fwTab,Wireless:apTab})[st.tab](d,B)}
+
+/* terminal */
+function termOut(d,text,mode){d.term=d.term||[];if(mode==='clear'){d.term=[];}else if(mode==='inline'&&d.term.length){d.term[d.term.length-1]+=text}else for(const l of String(text).split('\n'))d.term.push(l);
+ if(d.term.length>600)d.term.splice(0,d.term.length-600);d.termT=S.now;if(st.panel===d&&st.tab==='Terminal')paintTerm(d)}
+function paintTerm(d){const el=$('#tscroll');if(!el)return;el.textContent=d.term.join('\n');el.scrollTop=el.scrollHeight;const p=$('#tprompt');if(p)p.textContent=d.sess&&d.sess.busy?'':CLI.prompt(d)}
+const CHIPS={router:['enable','configure terminal','show ip interface brief','show ip route','show running-config','show ip nat translations','show cdp neighbors','?'],
+ l3switch:['enable','configure terminal','show ip interface brief','show vlan brief','show ip route','show interfaces trunk','show access-lists','?'],
+ switch:['enable','configure terminal','show vlan brief','show interfaces status','show interfaces trunk','show mac address-table','show cdp neighbors','?'],
+ host:['ipconfig','ipconfig /renew','ping 10.0.10.1','ping 8.8.8.8','tracert 8.8.8.8','nslookup intranet.moosa.local','arp -a','help']};
+function termTab(d,B){const s=CLI.sess(d);if(!d.term||!d.term.length){d.term=s.mode==='host'?['Microsoft Windows [Version 10.0.22631]','(c) Microsoft Corporation. All rights reserved.','','Type help for a list of commands.','']:[`${d.name} con0 is now available`,'','Press RETURN to get started.','',`Type ? at any point to list the commands you can use.`,'']}
+ const chips=CHIPS[s.mode==='host'?'host':d.type]||[];
+ B.innerHTML=`<div class="term"><pre id="tscroll"></pre><div class="tline"><span id="tprompt"></span><input id="tin" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Command"></div></div>
+ <div class="chips">${chips.map(c=>`<button data-c="${esc(c)}">${esc(c)}</button>`).join('')}<button class="ai" id="tExplain">Ask the mentor about this</button></div>`;
+ paintTerm(d);const inp=$('#tin');let hi=s.hist.length;setTimeout(()=>inp.focus(),30);
+ $('.term').addEventListener('mouseup',()=>{if(!getSelection().toString())inp.focus()});
+ $$('.chips button[data-c]').forEach(b=>b.onclick=()=>{if(b.dataset.c==='?'){exec('?');return}inp.value=b.dataset.c;inp.focus()});
+ $('#tExplain').onclick=()=>{toggleAi(true);askAi(`Explain the last output on ${d.name} and tell me what to do next.`)};
+ async function exec(line){if(s.busy)return;termOut(d,CLI.prompt(d)+line);s.busy=true;paintTerm(d);try{await CLI.run(d,line,(t,m)=>termOut(d,t,m))}catch(e){termOut(d,'% Error: '+e.message)}s.busy=false;paintTerm(d);renderTicket();checkSoon();if(st.panel===d)$('#pbody .chip')}
+ inp.addEventListener('keydown',e=>{if(e.key==='Enter'){const v=inp.value;inp.value='';hi=s.hist.length+1;if(!v.trim()){termOut(d,CLI.prompt(d));return}exec(v)}
+  else if(e.key==='ArrowUp'){if(s.hist.length){hi=Math.max(0,Math.min(hi,s.hist.length)-1);inp.value=s.hist[hi]||''}e.preventDefault()}
+  else if(e.key==='ArrowDown'){hi=Math.min(s.hist.length,hi+1);inp.value=s.hist[hi]||'';e.preventDefault()}
+  else if(e.key==='Tab'){inp.value=CLI.complete(d,inp.value);e.preventDefault()}
+  else if(e.key==='?'&&s.mode!=='host'){e.preventDefault();termOut(d,CLI.prompt(d)+inp.value+'?');CLI.run(d,inp.value+(inp.value&&!inp.value.endsWith(' ')?'?':' ?'),t=>termOut(d,t),true)}
+  else if(e.key==='Escape'){closePanel()}
+  else if(e.key==='z'&&e.ctrlKey){if(s.mode!=='host'&&s.mode!=='user'&&s.mode!=='priv'){s.mode='priv';termOut(d,'^Z');paintTerm(d)}}})}
+/* ports */
+function portsTab(d,B){const rows=d.ifs.filter(f=>f.kind!=='wifi'||!NL.isSwitchT(d.type)).map(f=>{const o=NL.peer(f),up=NL.linkUp(f);
+  const mode=f.sw?(f.sw.mode==='trunk'?'trunk':'VLAN '+f.sw.vlan):f.ip?N(f.ip)+'/'+NL.mask2len(f.mask):'';
+  return `<tr><td><i class="dot ${f.link?(up?'g':'a'):f.admin?'o':'r'}"></i>${esc(f.name)}</td><td>${f.kind==='fiber'?'SFP':f.kind==='wifi'?'Wi-Fi':'RJ45'}</td><td>${esc(mode)}</td><td>${o?esc(o.dev.name+' '+o.name):'<span class="mut">—</span>'}</td><td class="r">${f.link&&f.kind!=='wifi'?`<button class="sm" data-u="${esc(f.name)}">Unplug</button>`:''}</td></tr>`}).join('');
+ B.innerHTML=`<div class="scroll"><table class="ptab"><thead><tr><th>Port</th><th>Type</th><th>Mode / IP</th><th>Connected to</th><th></th></tr></thead><tbody>${rows}</tbody></table></div><p class="note">Green: link up. Amber: cable in but the link is down. Red: shut down.</p>`;
+ $$('#pbody [data-u]').forEach(b=>b.onclick=()=>{const f=NL.ifByName(d,b.dataset.u);const P=WORLD.portOf(f);if(P)unplug(P);else NL.disconnect(f);renderPanel()})}
+function infoTab(d,B){const L=NL.l3ifs(d).filter(f=>f.ip);B.innerHTML=`<dl class="kv"><dt>Model</dt><dd>${esc(d.model)}</dd><dt>Role</dt><dd>${esc(ROLE[d.type]||'')}</dd>${L.map(f=>`<dt>${esc(f.name)}</dt><dd>${N(f.ip)}/${NL.mask2len(f.mask)}</dd>`).join('')}
+ ${d.type==='isp'?'<dt>Upstream</dt><dd>Internet (public DNS 8.8.8.8, example.com, moosa.tv)</dd><dt>Rule</dt><dd>Packets from private 10.x / 172.16.x / 192.168.x sources are dropped</dd>':''}</dl><p class="note">${esc(LEARN[d.type]||'')}</p>`}
+const ROLE={router:'Edge router: routes between the office and the ISP and does NAT',l3switch:'Core Layer 3 switch: VLAN gateways (SVIs), inter-VLAN routing, DHCP relay',switch:'Access switch: connects end devices, VLAN access ports, trunk uplink',isp:'Internet service provider handoff',firewall:'Transparent firewall between R1 and the ISP'};
+const LEARN={router:'A router forwards packets between different IP networks using its routing table. Try "show ip route".',l3switch:'Each VLAN is its own subnet. The SVI (interface vlan X) is that subnet\'s default gateway.',switch:'Switches forward frames by MAC address inside one VLAN. Trunks carry many VLANs with 802.1Q tags.',isp:'Your public address 203.0.113.2/30 is on R1 Gi0/0. The ISP gateway is 203.0.113.1.'};
+/* host ip */
+function ipTab(d,B){const f=d.ifs.find(x=>x.kind==='wifi'&&x.link)||d.ifs[0];B.innerHTML=`<form id="ipf" class="form">
+ <div class="seg"><label><input type="radio" name="mode" value="dhcp" ${d.dhcp?'checked':''}> DHCP (automatic)</label><label><input type="radio" name="mode" value="static" ${!d.dhcp?'checked':''}> Static</label></div>
+ <label>IPv4 address<input id="f_ip" value="${f.ip?N(f.ip):''}" inputmode="decimal"></label><label>Subnet mask<input id="f_mask" value="${f.mask?N(f.mask):'255.255.255.0'}" inputmode="decimal"></label>
+ <label>Default gateway<input id="f_gw" value="${d.gw?N(d.gw):''}" inputmode="decimal"></label><label>DNS server<input id="f_dns" value="${d.dns?N(d.dns):''}" inputmode="decimal"></label>
+ <div class="row"><button class="pri">Save</button>${d.dhcp?'<button type="button" id="renew">Renew DHCP lease</button>':''}</div><p class="note" id="ipmsg">${esc(f.name)} · MAC ${esc(f.mac)}${f.ip&&N(f.ip).startsWith('169.254')?' · <b class="warn">169.254.x.x means no DHCP server answered</b>':''}</p></form>`;
+ const sync=()=>{const dh=$('#ipf [name=mode]:checked').value==='dhcp';['f_ip','f_mask','f_gw','f_dns'].forEach(id=>$('#'+id).disabled=dh)};sync();$$('#ipf [name=mode]').forEach(r=>r.onchange=sync);
+ $('#ipf').onsubmit=e=>{e.preventDefault();const dh=$('#ipf [name=mode]:checked').value==='dhcp';if(dh){d.dhcp=true;NL.dhcpStart(d,f);toast('Requesting an address from DHCP…');setTimeout(renderPanel,300);return}
+  const ip=I($('#f_ip').value),m=I($('#f_mask').value),gw=$('#f_gw').value.trim()?I($('#f_gw').value):0,dns=$('#f_dns').value.trim()?I($('#f_dns').value):0;
+  if(ip===null||m===null||!NL.validMask(m)||gw===null||dns===null){$('#ipmsg').innerHTML='<b class="warn">Check the addresses: each one is four numbers 0-255.</b>';return}
+  if(gw&&!NL.same(ip,gw,m)){$('#ipmsg').innerHTML='<b class="warn">The gateway must be in the same subnet as the address.</b>';return}
+  d.dhcp=false;f.ip=ip;f.mask=m;d.gw=gw;d.dns=dns;NL.emit('cfg',d);toast('Static address saved.','ok');renderPanel()};
+ const rn=$('#renew');if(rn)rn.onclick=()=>{NL.dhcpStart(d,f);toast('Renewing…');const t0=S.now;const iv=setInterval(()=>{if(d.dhcpState&&d.dhcpState.phase!=='discover'&&d.dhcpState.phase!=='request'||S.now-t0>40){clearInterval(iv);if(st.panel===d&&st.tab==='IP settings')renderPanel()}},250)}}
+/* browser */
+function browserTab(d,B){const b=d.browser||{url:'http://intranet.moosa.local'};B.innerHTML=`<div class="browser"><form id="bf" class="bar"><span class="lock">⌂</span><input id="burl" value="${esc(b.url)}" aria-label="Address"><button class="pri">Go</button></form><div class="page" id="bpage">${pageHtml(b)}</div></div>
+ <div class="chips">${['http://intranet.moosa.local','http://example.com','http://moosa.tv','http://10.0.99.20'].map(u=>`<button data-u="${u}">${u.replace('http://','')}</button>`).join('')}</div>`;
+ const go=async u=>{if(!/^https?:\/\//.test(u))u='http://'+u;d.browser={url:u,loading:true};$('#bpage').innerHTML=pageHtml(d.browser);const r=await NL.http(d,u);d.browser={url:u,res:r};if(st.panel===d&&st.tab==='Browser')$('#bpage').innerHTML=pageHtml(d.browser);checkSoon()};
+ $('#bf').onsubmit=e=>{e.preventDefault();go($('#burl').value.trim())};$$('#pbody .chips [data-u]').forEach(x=>x.onclick=()=>{$('#burl').value=x.dataset.u;go(x.dataset.u)})}
+function pageHtml(b){if(b.loading)return `<div class="loading"><span class="spin"></span>Connecting to ${esc(b.url.replace(/^https?:\/\//,''))}… watch the packets travel.</div>`;if(!b.res)return '<div class="blank">Type an address and press Go.</div>';const r=b.res;
+ if(r.ok)return `<article><h1>${esc(r.title)}</h1><p>${esc(r.body)}</p><footer>Served by ${N(r.ip)}</footer></article>`;
+ const E={nx:['DNS_PROBE_FINISHED_NXDOMAIN','The DNS server does not know this name.'],nodns:['DNS_PROBE_NO_SERVER','This computer has no DNS server set.'],noroute:['ERR_ADDRESS_UNREACHABLE','No route: check the IP address and default gateway.'],timeout:['ERR_CONNECTION_TIMED_OUT','No answer. Something along the path drops the packets.'],refused:['ERR_CONNECTION_REFUSED','The host answered but has no web server.']}[r.err]||['ERR_FAILED',''];
+ return `<div class="err"><h1>This site can't be reached</h1><p>${esc(E[1])}</p><code>${E[0]}</code></div>`}
+/* wifi */
+function wifiTab(d,B){const w=d.ifs.find(f=>f.kind==='wifi');const nets=NL.scan();const cs=d.wcfg;
+ B.innerHTML=`<div class="wifi"><p class="stat">${w.link?`Connected to <b>${esc(cs.ssid)}</b> · ${w.ip?N(w.ip):'getting address…'}`:cs.state==='badpass'?'<b class="warn">Wrong password.</b>':cs.state==='notfound'?'<b class="warn">That network is not in range.</b>':'Not connected'}</p>
+ <ul class="nets">${nets.length?nets.map(n=>`<li><button data-s="${esc(n.ssid)}"><span class="bars"></span><b>${esc(n.ssid)}</b><span>${n.secure?'Secured (WPA2)':'Open'}</span></button></li>`).join(''):'<li class="mut">No networks found. Is an access point broadcasting an SSID?</li>'}</ul>
+ <form id="wf" class="form"><label>Network name (SSID)<input id="w_ssid" value="${esc(cs.ssid||'')}"></label><label>Password<input id="w_pass" type="password" value="${esc(cs.pass||'')}"></label><div class="row"><button class="pri">Connect</button>${w.link?'<button type="button" id="wdis">Disconnect</button>':''}</div></form></div>`;
+ $$('.nets [data-s]').forEach(b=>b.onclick=()=>{$('#w_ssid').value=b.dataset.s;$('#w_pass').focus()});
+ $('#wf').onsubmit=e=>{e.preventDefault();const er=NL.wifiJoin(d,$('#w_ssid').value.trim(),$('#w_pass').value);if(er)toast(er,'err');else{toast('Wi-Fi connected. Getting an address…','ok');sfx('ok')}d.dhcp=true;setTimeout(renderPanel,200)};
+ const x=$('#wdis');if(x)x.onclick=()=>{NL.disconnect(w);d.wcfg.state='off';renderPanel()}}
+/* services */
+function svcTab(d,B){const s=d.svc;s.dhcp=s.dhcp||{on:false,pools:[],excl:[]};s.dns=s.dns||{on:false,records:[],fwd:0};s.web=s.web||{on:false,title:'',body:''};
+ B.innerHTML=`<section class="svc"><h3><label class="tog"><input type="checkbox" id="sv_dns" ${s.dns.on?'checked':''}><span></span></label>DNS server</h3>
+ <div class="scroll"><table class="ptab"><thead><tr><th>Name</th><th>Address</th><th></th></tr></thead><tbody>${s.dns.records.map((r,i)=>`<tr><td>${esc(r.name)}</td><td>${esc(r.ip)}</td><td class="r"><button class="sm" data-dr="${i}">Delete</button></td></tr>`).join('')}</tbody></table></div>
+ <form id="dnsf" class="inline"><input id="dn_n" placeholder="name e.g. files.moosa.local" aria-label="Record name"><input id="dn_i" placeholder="10.0.99.30" aria-label="Record address" inputmode="decimal"><button class="pri">Add A record</button></form>
+ <label class="lab">Forward unknown names to<input id="dn_f" value="${s.dns.fwd?N(s.dns.fwd):''}" placeholder="8.8.8.8"></label></section>
+ <section class="svc"><h3><label class="tog"><input type="checkbox" id="sv_dhcp" ${s.dhcp.on?'checked':''}><span></span></label>DHCP server</h3>
+ <div class="scroll"><table class="ptab"><thead><tr><th>Pool</th><th>Network</th><th>Gateway</th><th>DNS</th><th>Range</th><th>Leases</th></tr></thead><tbody>${s.dhcp.pools.map(p=>`<tr><td>${esc(p.name)}</td><td>${N(p.net)}/${NL.mask2len(p.mask)}</td><td>${N(p.gw)}</td><td>${N(p.dns)}</td><td>.${p.start&255}–.${p.end&255}</td><td>${Object.keys(p.leases||{}).length}</td></tr>`).join('')}</tbody></table></div>
+ <p class="note">Pools are picked by the relay address (giaddr) that the core switch adds when it forwards a request.</p></section>
+ <section class="svc"><h3><label class="tog"><input type="checkbox" id="sv_web" ${s.web.on?'checked':''}><span></span></label>Web server (HTTP)</h3><form id="webf" class="form"><label>Page title<input id="wb_t" value="${esc(s.web.title)}"></label><label>Page text<textarea id="wb_b" rows="3">${esc(s.web.body)}</textarea></label><div class="row"><button class="pri">Save page</button></div></form></section>`;
+ $('#sv_dns').onchange=e=>{s.dns.on=e.target.checked;checkSoon()};$('#sv_dhcp').onchange=e=>{s.dhcp.on=e.target.checked};$('#sv_web').onchange=e=>{s.web.on=e.target.checked};
+ $('#dn_f').onchange=e=>{const v=I(e.target.value);s.dns.fwd=v||0};
+ $('#dnsf').onsubmit=e=>{e.preventDefault();const n=$('#dn_n').value.trim().toLowerCase(),ip=$('#dn_i').value.trim();if(!n||I(ip)===null){toast('Give a name and a valid IPv4 address.','err');return}
+  s.dns.records=s.dns.records.filter(r=>r.name!==n);s.dns.records.push({name:n,ip});toast(`A record ${n} → ${ip} added.`,'ok');sfx('ok');renderPanel();checkSoon()};
+ $$('[data-dr]').forEach(b=>b.onclick=()=>{s.dns.records.splice(+b.dataset.dr,1);renderPanel()});
+ $('#webf').onsubmit=e=>{e.preventDefault();s.web.title=$('#wb_t').value;s.web.body=$('#wb_b').value;toast('Page saved.','ok')}}
+/* AP */
+function apTab(d,B){const w=d.wifi;const cl=d.ifs.filter(f=>f.kind==='wifi'&&f.link).map(f=>NL.peer(f).dev.name);
+ B.innerHTML=`<form id="apf" class="form"><label class="tl"><span class="tog"><input type="checkbox" id="ap_on" ${w.on?'checked':''}><span></span></span>Radio on</label>
+ <label>SSID (network name)<input id="ap_s" value="${esc(w.ssid)}" placeholder="Moosa-Guest"></label><label>WPA2 password<input id="ap_p" value="${esc(w.pass)}" placeholder="8 or more characters"></label>
+ <div class="row"><button class="pri">Save</button></div><p class="note">Wired uplink: eth0 → ${esc((NL.peer(d.ifs[0])||{dev:{name:'not connected'}}).dev.name)} ${esc((NL.peer(d.ifs[0])||{}).name||'')}. Wireless clients land in the VLAN of that switch port.</p>
+ <p class="note">Clients: ${cl.length?esc(cl.join(', ')):'none'}</p></form>`;
+ $('#apf').onsubmit=e=>{e.preventDefault();const p=$('#ap_p').value;if(p&&p.length<8){toast('WPA2 passwords need at least 8 characters.','err');return}w.on=$('#ap_on').checked;w.ssid=$('#ap_s').value.trim();w.pass=p;toast('Access point saved.','ok');sfx('ok');checkSoon();renderPanel()}}
+/* firewall */
+function fwTab(d,B){const F=d.fw;B.innerHTML=`<div class="form"><label class="tl"><span class="tog"><input type="checkbox" id="fw_on" ${F.on?'checked':''}><span></span></span>Filtering on</label>
+ <label>Default policy<select id="fw_def"><option value="stateful" ${F.def==='stateful'?'selected':''}>Stateful: allow out, allow replies in</option><option value="allow" ${F.def==='allow'?'selected':''}>Allow everything</option><option value="deny" ${F.def==='deny'?'selected':''}>Deny everything</option></select></label></div>
+ <div class="scroll"><table class="ptab"><thead><tr><th>#</th><th>Action</th><th>Dir</th><th>Proto</th><th>Source</th><th>Destination</th><th>Port</th><th></th></tr></thead><tbody>${F.rules.map((r,i)=>`<tr><td>${i+1}</td><td class="${r.action==='deny'?'warn':'okc'}">${r.action}</td><td>${r.dir}</td><td>${r.proto}</td><td>${esc(r.src)}</td><td>${esc(r.dst)}</td><td>${r.port||'any'}</td><td class="r"><button class="sm" data-fr="${i}">Delete</button></td></tr>`).join('')||'<tr><td colspan="8" class="mut">No rules: only the default policy applies.</td></tr>'}</tbody></table></div>
+ <form id="fwf" class="inline wrap"><select id="r_a" aria-label="Action"><option>deny</option><option>allow</option></select><select id="r_d" aria-label="Direction"><option value="out">out (LAN→Internet)</option><option value="in">in (Internet→LAN)</option><option value="any">any</option></select><select id="r_p" aria-label="Protocol"><option>any</option><option>tcp</option><option>udp</option><option>icmp</option></select><input id="r_s" placeholder="source any or 10.0.20.0/24" aria-label="Source"><input id="r_t" placeholder="dest any or 93.184.216.34/32" aria-label="Destination"><input id="r_o" placeholder="port" style="width:70px" aria-label="Port"><button class="pri">Add rule</button></form>
+ <p class="note">Rules are checked top to bottom; the first match wins. Blocked: ${F.hits||0} packets. Tip: deny out tcp to 93.184.216.34/32 port 80 blocks example.com.</p>`;
+ $('#fw_on').onchange=e=>F.on=e.target.checked;$('#fw_def').onchange=e=>F.def=e.target.value;$$('[data-fr]').forEach(b=>b.onclick=()=>{F.rules.splice(+b.dataset.fr,1);renderPanel()});
+ $('#fwf').onsubmit=e=>{e.preventDefault();const r={action:$('#r_a').value,dir:$('#r_d').value,proto:$('#r_p').value,src:$('#r_s').value.trim()||'any',dst:$('#r_t').value.trim()||'any',port:+$('#r_o').value||0};F.rules.push(r);renderPanel()}}
+
+/* ---------- map ---------- */
+const MAPPOS={'ISP-ONT':[500,95],FW1:[500,165],R1:[500,235],CORE:[500,320],'SRV-DNS':[760,290],'SRV-WEB':[800,370],ASW1:[300,430],ASW2:[760,450],'STAFF-PC1':[70,565],'STAFF-PC2':[192,565],'STAFF-PC3':[314,565],'GUEST-KIOSK':[436,565],AP1:[540,460],LAPTOP:[580,570],RECEPTION:[720,570],PRINTER:[850,570]};
+function toggleMap(v){st.mapOpen=v===undefined?!st.mapOpen:v;if(st.mapOpen&&document.pointerLockElement)document.exitPointerLock();$('#map').hidden=!st.mapOpen;if(st.mapOpen)drawMapStatic()}
+function drawMapStatic(){const pos=id=>MAPPOS[id]||[50,50];let s=`<defs><filter id="gl"><feGaussianBlur stdDeviation="2.5"/></filter></defs><g class="cloud"><ellipse cx="500" cy="30" rx="86" ry="24"/><text x="500" y="35">Internet</text></g><line class="lk wan" x1="500" y1="54" x2="500" y2="80"/>`;
+ for(const L of S.links){const a=pos(L.a.dev.id),b=pos(L.b.dev.id);const up=NL.linkUp(L.a)&&NL.linkUp(L.b);s+=`<line class="lk ${L.kind} ${up?'':'down'}" x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}"/>`;
+  const lab=(p,q,f)=>{const t=Math.min(.42,34/Math.max(1,Math.hypot(q[0]-p[0],q[1]-p[1])));const x=p[0]+(q[0]-p[0])*t,y=p[1]+(q[1]-p[1])*t;return `<text class="pl" x="${x.toFixed(0)}" y="${(y+4).toFixed(0)}">${esc(f.name.replace('wlan-','').slice(0,10))}</text>`};if(L.kind!=='wifi')s+=lab(a,b,L.a)+lab(b,a,L.b)}
+ for(const d of S.devs){const p=pos(d.id);const ips=NL.l3ifs(d).filter(f=>f.ip&&!f.isSvi).map(f=>N(f.ip));const svis=[...d.svis.values()].filter(f=>f.ip&&d.type==='l3switch').map(f=>'V'+f.vlan+' .'+(f.ip&255));
+  const up=d.ifs.some(f=>NL.linkUp(f));s+=`<g class="node ${up?'':'off'}" data-id="${esc(d.id)}" transform="translate(${p[0]},${p[1]})"><rect x="-56" y="-19" width="112" height="38" rx="9"/><use href="#i-${TYPE_ICON[d.type]}" x="-50" y="-12" width="24" height="24"/><text class="nn" x="-22" y="-2">${esc(d.name)}</text><text class="ni" x="-22" y="12">${esc((ips[0]||svis.join(' ')||(d.type.includes('switch')?'L2':'')).slice(0,18))}</text></g>`}
+ s+='<g id="mpk"></g>';$('#msvg').innerHTML=s;$$('#msvg .node').forEach(g=>g.onclick=()=>{const d=NL.dev(g.dataset.id);toggleMap(false);openPanel(d)})}
+const PCOL={arp:'#ffbf26',icmp:'#34d4ff',dhcp:'#c07bff',dns:'#5b8cff',http:'#40e070',ip:'#ddd',eth:'#ccc'};
+function drawMapPackets(){const g=$('#mpk');if(!g)return;const pos=id=>MAPPOS[id]||[50,50];let s='';for(const v of S.vis){const k=(S.now-v.t0)/(v.t1-v.t0);if(k<0||k>1)continue;const L=v.link;const a=pos(L.a.dev.id),b=pos(L.b.dev.id);const t=v.from===0?k:1-k;
+  const x=a[0]+(b[0]-a[0])*t,y=a[1]+(b[1]-a[1])*t;s+=`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="9" fill="${PCOL[v.p]}" opacity=".35" filter="url(#gl)"/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5" fill="${PCOL[v.p]}"/>`}g.innerHTML=s}
+
+/* ---------- capture ---------- */
+function toggleCap(v){st.capOpen=v===undefined?!st.capOpen:v;if(st.capOpen&&document.pointerLockElement)document.exitPointerLock();$('#cap').hidden=!st.capOpen;if(st.capOpen)drawCap(true)}
+let capN=-1;
+function drawCap(force){if(!st.capOpen)return;const list=$('#caplist');const F=st.capFilter;const drops=S.log.filter(l=>l.drop).map(l=>({id:'d'+l.t,t:l.t,drop:true,txt:l.text,a:l.dev,p:'drop'}));
+ let rows=(F==='drop'?drops:F==='all'?S.cap.concat(drops):S.cap.filter(c=>c.p===F)).sort((a,b)=>a.t-b.t).slice(-160);
+ const key=rows.length+':'+(rows[rows.length-1]||{}).id+':'+st.capSel;if(!force&&key===capN)return;capN=key;
+ list.innerHTML=rows.map(c=>`<li class="${c.drop?'drop':''} ${st.capSel===c.id?'sel':''}" data-id="${c.id}"><span class="t">${c.t.toFixed(1)}</span><span class="pr" style="--c:${c.drop?'#ff5a4f':PCOL[c.p]}">${c.drop?'DROP':c.p.toUpperCase()}</span><span class="w">${c.drop?esc(c.a):esc(c.a+' '+c.ai+' → '+c.b)}</span><span class="s">${esc(c.txt)}</span></li>`).join('')||'<li class="mut">Nothing captured yet. Run a ping or open a web page.</li>';
+ list.scrollTop=list.scrollHeight;$$('#caplist li[data-id]').forEach(li=>li.onclick=()=>{st.capSel=li.dataset.id;const c=S.cap.find(x=>String(x.id)===li.dataset.id);$('#capdet').innerHTML=c?layers(c):'';drawCap(true)})}
+function layers(c){const f=c.fr,L=[];L.push(['Ethernet II',[['Source MAC',f.src],['Destination MAC',f.dst===NL.BC?'ff:ff:ff:ff:ff:ff (broadcast)':f.dst],f.vlan!==undefined?['802.1Q VLAN tag',f.vlan]:['802.1Q tag','none (untagged)']]]);
+ if(f.arp)L.push(['ARP',[['Operation',f.arp.op==='req'?'request (1)':'reply (2)'],['Sender IP',N(f.arp.spa)],['Sender MAC',f.arp.sha],['Target IP',N(f.arp.tpa)]]]);
+ if(f.ip){const p=f.ip;L.push(['IPv4',[['Source',N(p.src)],['Destination',N(p.dst)],['TTL',p.ttl],['Protocol',p.icmp?'ICMP (1)':p.http?'TCP (6)':'UDP (17)']]]);
+  if(p.icmp)L.push(['ICMP',[['Type',{0:'0 Echo reply',8:'8 Echo request',11:'11 Time exceeded',3:'3 Destination unreachable'}[p.icmp.type]],['Identifier',p.icmp.id],['Sequence',p.icmp.seq]]]);
+  else L.push([p.http?'TCP':'UDP',[['Source port',p.sport??'-'],['Destination port',p.dport??'-']]]);
+  if(p.dhcp)L.push(['DHCP',[['Message',p.dhcp.op.toUpperCase()],['Client MAC',p.dhcp.chaddr],p.dhcp.yiaddr?['Your IP',N(p.dhcp.yiaddr)]:null,p.dhcp.gw?['Router option',N(p.dhcp.gw)]:null,p.dhcp.giaddr?['Relay agent (giaddr)',N(p.dhcp.giaddr)]:null].filter(Boolean)]);
+  if(p.dns)L.push(['DNS',[['Query',p.dns.q],['Type',p.dns.qr?'response':'query'],p.dns.qr?['Answer',p.dns.a?N(p.dns.a):'NXDOMAIN']:null].filter(Boolean)]);
+  if(p.http)L.push(['HTTP',p.http.status!==undefined?[['Status',p.http.refused?'connection refused':p.http.status+' OK'],['Title',p.http.title||'']]:[['Request','GET '+(p.http.path||'/')],['Host',p.http.host]]])}
+ return `<h4>${esc(c.a)} ${esc(c.ai)} → ${esc(c.b)} ${esc(c.bi)} at ${c.t.toFixed(2)} s</h4>`+L.map(([h,r])=>`<details open><summary>${h}</summary>${r.map(x=>`<div><span>${esc(x[0])}</span><b>${esc(x[1])}</b></div>`).join('')}</details>`).join('')}
+$$('#capf button').forEach(b=>b.onclick=()=>{st.capFilter=b.dataset.f;$$('#capf button').forEach(x=>x.classList.toggle('on',x===b));drawCap(true)});
+$('#capclear').onclick=()=>{S.cap=[];S.log=S.log.filter(l=>!l.drop);st.capSel=null;$('#capdet').innerHTML='<p class="mut">Pick a packet to see its layers.</p>';drawCap(true)};
+$$('#spd button').forEach(b=>{b.classList.toggle('on',b.dataset.s===CFG.speed);b.onclick=()=>{CFG.speed=b.dataset.s;S.hop=SPEEDS[CFG.speed];store.set('cfg',CFG);$$('#spd button').forEach(x=>x.classList.toggle('on',x===b))}});
+
+/* ---------- diagnosis ---------- */
+function diagnose(){const out=[];const D=S.devs;
+ for(const L of S.links){for(const[f,o]of[[L.a,L.b],[L.b,L.a]])if(!f.admin)out.push(`${f.dev.name} ${f.name} is shut down, so the link to ${o.dev.name} is down. Fix: interface ${f.name} → no shutdown.`);
+  if(L.a.sw&&L.b.sw&&L.a.sw.mode!==L.b.sw.mode)out.push(`Trunk mismatch: ${L.a.dev.name} ${L.a.name} is ${L.a.sw.mode} but ${L.b.dev.name} ${L.b.name} is ${L.b.sw.mode}.`)}
+ for(const d of D){if(NL.isSwitchT(d.type)&&d.type!=='ap'){const miss=new Set(d.ifs.filter(f=>f.link&&f.sw&&f.sw.mode==='access'&&!d.vlans.has(f.sw.vlan)).map(f=>f.sw.vlan));for(const v of miss)out.push(`${d.name}: ports are assigned to VLAN ${v}, which does not exist on this switch, so they are inactive.`)}
+  for(const s of d.svis.values())if(d.type==='l3switch'&&s.ip&&!s.admin)out.push(`${d.name} interface Vlan${s.vlan} (${N(s.ip)}) is shut down: that VLAN has no gateway and no DHCP relay.`);
+  if(NL.isHostT(d.type)){const f=d.ifs.find(x=>x.link)||d.ifs[0];if(!f.link&&d.type!=='laptop')out.push(`${d.name} has no network cable.`);
+   else if(f.ip&&N(f.ip).startsWith('169.254'))out.push(`${d.name} has a 169.254.x.x address: its DHCP request got no answer.`);
+   else if(f.link&&!f.ip)out.push(`${d.name} has no IP address yet.`);
+   if(!d.dhcp&&f.ip&&d.gw&&!NL.same(f.ip,d.gw,f.mask))out.push(`${d.name}'s gateway ${N(d.gw)} is not in its subnet.`)}
+  if(d.type==='router'){if(!d.routes.some(r=>r.mask===0))out.push(`${d.name} has no default route, so it cannot reach the Internet.`);const ins=d.ifs.some(f=>f.nat==='inside'),outs=d.ifs.some(f=>f.nat==='outside');
+   if(!d.nat.over)out.push(`${d.name} has no NAT overload rule: private 10.x addresses will be dropped by the ISP.`);else if(!ins||!outs)out.push(`${d.name}: NAT overload is on but interfaces are not marked ip nat inside / outside.`)}
+  if(d.type==='ap'&&(!d.wifi.ssid||!d.wifi.on))out.push(`${d.name} is not broadcasting an SSID.`)}
+ if(S.flags.ispPrivateDrop)out.push(`The ISP dropped ${S.flags.ispPrivateDrop} packet(s) with private source addresses (NAT missing or not working).`);
+ const dr=S.log.filter(l=>l.drop).slice(-3).map(l=>'Recent drop: '+l.text);return [...new Set(out)].slice(0,12).concat(dr)}
+
+/* ---------- AI mentor ---------- */
+let sample=null;const chat=[];
+(async()=>{try{if(window.claude&&window.claude.use){sample=await window.claude.use('sample')}}catch(e){sample=null}$('#ai').classList.toggle('offline',!sample)})();
+function toggleAi(v){st.aiOpen=v===undefined?!st.aiOpen:v;if(st.aiOpen&&document.pointerLockElement)document.exitPointerLock();$('#ai').hidden=!st.aiOpen;$('#app').classList.toggle('dock',st.aiOpen);if(st.aiOpen){paintChat();setTimeout(()=>$('#aiin').focus(),40)}}
+function devSummary(d){if(!d)return '';if(NL.isHostT(d.type)){const f=d.ifs.find(x=>x.link)||d.ifs[0];return `${d.name} (${d.type}): ${d.dhcp?'DHCP':'static'} ip ${f.ip?N(f.ip)+'/'+NL.mask2len(f.mask):'none'} gw ${d.gw?N(d.gw):'none'} dns ${d.dns?N(d.dns):'none'} link ${f.link?'up to '+NL.peer(f).dev.name+' '+NL.peer(f).name:'unplugged'}`}
+ if(d.type==='firewall')return `${d.name} firewall: ${d.fw.on?'on':'off'}, default ${d.fw.def}, rules ${JSON.stringify(d.fw.rules)}`;if(d.type==='ap')return `${d.name} AP ssid "${d.wifi.ssid}" ${d.wifi.on?'on':'off'}`;
+ if(d.type==='server')return `${d.name} server ${N(d.ifs[0].ip)} DNS records ${JSON.stringify((d.svc.dns||{}).records||[])}`;return CLI.runConf(d).split('\n').slice(3).join('\n')}
+function context(){const m=st.mission;const goals=m?m.goals.map(([t,f])=>`[${safe(f)?'x':' '}] ${t}`).join('\n'):'';const d=st.panel||st.lastDev;
+ const links=S.links.map(L=>`${L.a.dev.name} ${L.a.name} <-> ${L.b.dev.name} ${L.b.name} (${L.kind}${NL.linkUp(L.a)&&NL.linkUp(L.b)?'':' DOWN'})`).join('\n');
+ const term=d&&d.term?d.term.slice(-25).join('\n'):'';
+ return `MISSION: ${m?m.title+'\n'+m.story+'\nGoals:\n'+goals:'free play'}\n\nAUTOMATIC CHECKS:\n${diagnose().join('\n')||'none'}\n\nCURRENT DEVICE:\n${devSummary(d)}\n\nITS RECENT TERMINAL:\n${term}\n\nLINKS:\n${links}\n\nADDRESS PLAN: VLAN10 STAFF 10.0.10.0/24 gw .1, VLAN20 GUEST 10.0.20.0/24 gw .1, VLAN99 SERVERS 10.0.99.0/24 (SRV-DNS .10 does DNS+DHCP, SRV-WEB .20). CORE (L3 switch) holds the SVIs and relays DHCP. CORE Gi1/0/20 10.0.0.2/30 <-> R1 Gi0/1 10.0.0.1/30. R1 Gi0/0 203.0.113.2/30, ISP 203.0.113.1. FW1 is a transparent firewall between R1 and the ISP.`}
+const safe=f=>{try{return f()}catch(e){return false}};
+function paintChat(){const el=$('#aichat');el.innerHTML=chat.length?chat.map(m=>`<div class="msg ${m.role}">${m.role==='assistant'?md(m.content):esc(m.content)}</div>`).join(''):`<div class="msg assistant"><p>I'm your network mentor. Ask me anything: why a ping fails, what a command does, or how to finish this mission. You can write in English or Urdu.</p></div>`;
+ if(!sample){el.innerHTML+=`<div class="msg sys"><b>Offline helper</b> (the AI mentor runs when this page is opened in Claude).<ul>${diagnose().map(x=>`<li>${esc(x)}</li>`).join('')||'<li>No problems found by the automatic checks.</li>'}</ul></div>`}el.scrollTop=el.scrollHeight}
+function md(s){return esc(s).replace(/```([\s\S]*?)```/g,(m,c)=>`<pre>${c.replace(/^\w*\n/,'')}</pre>`).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').split(/\n{2,}/).map(p=>p.startsWith('<pre>')?p:`<p>${p.replace(/\n/g,'<br>')}</p>`).join('')}
+let aiBusy=null;
+async function askAi(q){if(!q.trim())return;chat.push({role:'user',content:q});paintChat();
+ if(!sample){chat.push({role:'assistant',content:offlineAnswer()});paintChat();return}
+ if(aiBusy)aiBusy.abort();aiBusy=new AbortController();const msg={role:'assistant',content:'Thinking…'};chat.push(msg);paintChat();
+ const sys=`You are the friendly network mentor inside "NetLab", a 3D first-person network simulator for students. The student walks around an office, plugs cables and types Cisco-IOS-style and Windows commands. Use the live state below. Be concise (under 140 words), practical and encouraging. Prefer giving the next step and why; give the full command list only if they ask or are stuck after hints. Put commands in backticks. Reply in the same language the student uses (English, Urdu or Roman Urdu).\n\nLIVE STATE\n${context()}`;
+ const turns=[{role:'user',content:sys+'\n\nSTUDENT: '+chat.filter(m=>m!==msg).slice(-1)[0].content}];
+ const hist=chat.filter(m=>m!==msg).slice(-7,-1);const input=hist.length?[{role:'user',content:sys+'\n\n(Conversation so far follows.)'},{role:'assistant',content:'Understood.'},...hist.map(m=>({role:m.role,content:m.content})),{role:'user',content:q}]:turns;
+ try{const r=await sample(fixTurns(input),{signal:aiBusy.signal,cache:false,onText:({text})=>{msg.content=text;paintChat()}});msg.content=r.text}catch(e){msg.content=e&&e.code==='not_granted'?'The mentor needs your permission to use Claude. Here is what the automatic checks found:\n\n'+offlineAnswer():e&&e.code==='rate_limited'?'Too many questions at once. Try again in a moment.':'The mentor could not answer right now. '+offlineAnswer()}paintChat()}
+function fixTurns(a){const o=[];for(const m of a){if(o.length&&o[o.length-1].role===m.role)o[o.length-1].content+='\n\n'+m.content;else o.push({...m})}if(o[0].role!=='user')o.unshift({role:'user',content:'Hi'});return o}
+function offlineAnswer(){const d=diagnose();const m=st.mission;const h=m&&m.hints[Math.min(st.hintI,m.hints.length-1)];return (d.length?'Automatic checks:\n\n'+d.map(x=>'- '+x).join('\n'):'The automatic checks found nothing wrong.')+(h?'\n\nHint: '+h:'')}
+$('#aif').onsubmit=e=>{e.preventDefault();const q=$('#aiin').value;$('#aiin').value='';askAi(q)};
+$$('#aiq button').forEach(b=>b.onclick=()=>askAi(b.textContent));
+
+/* ---------- missions ---------- */
+function renderTicket(){const m=st.mission;if(!m){$('#ticket').hidden=true;return}$('#ticket').hidden=false;const g=m.goals.map(([t,f])=>({t,ok:!!safe(f)}));const n=g.filter(x=>x.ok).length;
+ $('#ticket').innerHTML=`<div class="tk-h"><span class="tk-l">${esc(m.lvl)}</span><span class="tk-n">${m.goals.length?n+'/'+m.goals.length:''}</span></div><h3>${esc(m.title)}</h3><p class="tk-s">${esc(m.story)}</p>
+ <ol>${g.map(x=>`<li class="${x.ok?'ok':''}">${esc(x.t)}</li>`).join('')}</ol><div class="tk-b"><button id="tkHint">Hint (G)</button><button id="tkAi">Ask mentor (H)</button><button id="tkAll">Missions</button></div><p class="tk-hint" id="tkHintT" ${st.hintShown?'':'hidden'}>${esc(m.hints[Math.max(0,st.hintI-1)]||'')}</p>`;
+ $('#tkHint').onclick=showHint;$('#tkAi').onclick=()=>toggleAi(true);$('#tkAll').onclick=openMissions;$('#ticket').classList.toggle('min',!!st.tkMin);
+ if(m.goals.length&&n===m.goals.length&&!st.done){st.done=true;prog[m.id]=true;store.set('progress',prog);sfx('done');$('#win').hidden=false;
+  const next=SC.MISSIONS[SC.MISSIONS.indexOf(m)+1];$('#win').innerHTML=`<div class="wcard"><div class="badge">✓</div><h2>Ticket closed</h2><p>${esc(m.title)}: every check passed.</p><div class="row">${next?`<button class="pri" id="wNext">Next: ${esc(next.title)}</button>`:''}<button id="wStay">Keep exploring</button></div></div>`;
+  if(document.pointerLockElement)document.exitPointerLock();const nb=$('#wNext');if(nb)nb.onclick=()=>{$('#win').hidden=true;loadMission(next.id)};$('#wStay').onclick=()=>{$('#win').hidden=true}}}
+function showHint(){const m=st.mission;if(!m||!m.hints.length)return;st.hintI=Math.min(m.hints.length,st.hintI+1);st.hintShown=true;renderTicket()}
+function openMissions(){if(document.pointerLockElement)document.exitPointerLock();const el=$('#missions');el.hidden=false;
+ el.innerHTML=`<div class="mwrap"><header><h2>Help-desk tickets</h2><button class="x" id="mclose" aria-label="Close">✕</button></header><div class="mgrid">${SC.MISSIONS.map((m,i)=>`<button class="mcard ${prog[m.id]?'done':''} ${st.mission===m?'cur':''}" data-id="${m.id}"><span class="mn">${m.id==='sandbox'?'∞':i+1}</span><span class="ml">${esc(m.lvl)}</span><b>${esc(m.title)}</b><span class="ms">${esc(m.story.slice(0,110))}${m.story.length>110?'…':''}</span>${prog[m.id]?'<span class="mdone">Solved</span>':''}</button>`).join('')}</div></div>`;
+ $('#mclose').onclick=()=>el.hidden=true;$$('.mcard').forEach(b=>b.onclick=()=>{el.hidden=true;start(b.dataset.id)})}
+
+/* ---------- screens in the world ---------- */
+const scv=document.createElement('canvas');const sg=scv.getContext('2d');
+function drawScreens(){const SC2=WORLD.SCREENS();for(const k in SC2){const s=SC2[k];if(!s.dev)continue;drawPc(s.dev,s.r.w,s.r.h);GFX.atlasPatch(s.r,scv)}drawOps()}
+function drawPc(d,w,h){scv.width=w;scv.height=h;const g=sg;const gr=g.createLinearGradient(0,0,w,h);gr.addColorStop(0,'#123a4a');gr.addColorStop(1,'#0b1626');g.fillStyle=gr;g.fillRect(0,0,w,h);
+ g.fillStyle='rgba(52,199,89,.12)';g.beginPath();g.arc(w*.8,h*.2,h*.5,0,7);g.fill();
+ const f=d.ifs.find(x=>x.link)||d.ifs[0];const up=f&&NL.linkUp(f);const ip=f&&f.ip?N(f.ip):'';
+ g.fillStyle='rgba(0,0,0,.55)';g.fillRect(0,h-26,w,26);g.fillStyle='#fff';g.font='600 13px system-ui,sans-serif';g.textBaseline='middle';g.fillText(d.name,10,h-13);
+ g.fillStyle=up&&ip&&!ip.startsWith('169.254')?'#34c759':up?'#ffb020':'#ff453a';g.beginPath();g.arc(w-20,h-13,6,0,7);g.fill();
+ const recent=d.term&&d.term.length&&d.termT!==undefined&&S.now-d.termT<120;
+ if(recent){g.fillStyle='rgba(10,12,14,.92)';g.fillRect(14,12,w-28,h-50);g.fillStyle='#2a2e33';g.fillRect(14,12,w-28,18);g.fillStyle='#ccc';g.font='600 11px system-ui';g.fillText(NL.isHostT(d.type)?'Command Prompt':'Console',22,21);
+  g.font='12px ui-monospace,Menlo,monospace';g.fillStyle='#d8f5d8';const lines=d.term.slice(-Math.floor((h-60)/14));lines.forEach((l,i)=>g.fillText(l.slice(0,Math.floor((w-40)/7.2)),22,40+i*14))}
+ else if(d.browser&&d.browser.res){g.fillStyle='#f6f6f4';g.fillRect(14,12,w-28,h-50);g.fillStyle='#e3e3e0';g.fillRect(14,12,w-28,22);g.fillStyle='#444';g.font='12px system-ui';g.fillText(d.browser.url,24,23);
+  const r=d.browser.res;g.fillStyle='#111';g.font='700 22px system-ui';g.fillText(r.ok?r.title:"Can't reach this page",26,64);g.font='13px system-ui';g.fillStyle='#444';wrap(g,r.ok?r.body:'Check the network settings.',26,90,w-60,17)}
+ else{g.fillStyle='#fff';g.font=`700 ${Math.round(h*.11)}px system-ui,sans-serif`;g.fillText(d.name,24,h*.32);g.font=`500 ${Math.round(h*.06)}px system-ui`;g.fillStyle='rgba(255,255,255,.8)';
+  g.fillText(!f||!f.link?'Network cable unplugged':ip?(ip.startsWith('169.254')?'No DHCP answer · '+ip:'Connected · '+ip):'Getting an address…',24,h*.45)}}
+function wrap(g,t,x,y,w,lh){const ws=t.split(' ');let l='';for(const word of ws){if(g.measureText(l+word).width>w){g.fillText(l,x,y);y+=lh;l=''}l+=word+' '}g.fillText(l,x,y)}
+function drawOps(){const s=WORLD.SCREENS().ops;if(!s)return;const w=s.r.w,h=s.r.h;scv.width=w;scv.height=h;const g=sg;g.fillStyle='#0c1014';g.fillRect(0,0,w,h);
+ g.fillStyle='#fff';g.font='700 30px system-ui';g.textBaseline='alphabetic';g.fillText('Network operations',28,52);g.fillStyle='#8b96a1';g.font='16px system-ui';g.fillText(st.mission?'Open ticket: '+st.mission.title:'',28,80);
+ const devs=S.devs.length,up=S.devs.filter(d=>d.ifs.some(f=>NL.linkUp(f))).length,links=S.links.filter(L=>NL.linkUp(L.a)&&NL.linkUp(L.b)).length;const pk=S.cap.filter(c=>c.t>S.now-10).length;
+ const tiles=[['Devices online',up+'/'+devs,up===devs?'#34c759':'#ffb020'],['Links up',links+'/'+S.links.length,'#34c759'],['Packets / 10 s',pk,'#5ac8fa'],['Drops',S.log.filter(l=>l.drop).length,'#ff453a']];
+ tiles.forEach((t,i)=>{const x=28+i*182,y=110;g.fillStyle='#161c22';g.fillRect(x,y,168,110);g.fillStyle='#8b96a1';g.font='15px system-ui';g.fillText(t[0],x+14,y+30);g.fillStyle=t[2];g.font='700 40px system-ui';g.fillText(String(t[1]),x+14,y+82)});
+ const dr=S.log.filter(l=>l.drop).slice(-4).reverse();g.font='15px system-ui';dr.forEach((l,i)=>{g.fillStyle='#ff6b61';g.fillText('●',28,270+i*30);g.fillStyle='#c9d1d9';g.fillText(l.text.slice(0,78),48,270+i*30)});if(!dr.length){g.fillStyle='#4a5560';g.fillText('No dropped packets.',28,270)}
+ GFX.atlasPatch(s.r,scv)}
+let boardDrawn=false;function drawBoard(){const s=WORLD.SCREENS().board;if(!s)return;const w=s.r.w,h=s.r.h;scv.width=w;scv.height=h;const g=sg;g.fillStyle='#f4f4f1';g.fillRect(0,0,w,h);
+ const P=id=>{const p=MAPPOS[id]||[0,0];return[40+p[0]*.94,10+p[1]*.8]};g.lineCap='round';
+ for(const L of S.links){const a=P(L.a.dev.id),b=P(L.b.dev.id);g.strokeStyle=L.kind==='fiber'?'#d9771a':L.kind==='wifi'?'#2a8ccf':'#1c4fa0';g.lineWidth=3;g.setLineDash(L.kind==='wifi'?[8,8]:[]);g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(b[0]+(Math.random()-.5)*2,b[1]);g.stroke()}g.setLineDash([]);
+ for(const d of S.devs){const p=P(d.id);g.strokeStyle='#222';g.lineWidth=2.5;g.strokeRect(p[0]-44,p[1]-13,88,26);g.fillStyle='#222';g.font='600 15px "Marker Felt","Comic Sans MS",system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText(d.name,p[0],p[1]+1)}
+ g.textAlign='left';g.fillStyle='#c0392b';g.font='700 26px "Marker Felt","Comic Sans MS",system-ui';g.fillText('Office network',30,h-24);g.fillStyle='#555';g.font='16px "Marker Felt","Comic Sans MS",system-ui';g.fillText('VLAN 10 staff · 20 guest · 99 servers',260,h-24);GFX.atlasPatch(s.r,scv)}
+
+/* ---------- start / settings ---------- */
+function start(id){$('#start').hidden=true;st.started=true;$('#app').classList.add('playing');loadMission(id);setTimeout(()=>{if(!st.touch)toast(st.noLock?'Drag to look · WASD to walk · click to use':'Click to look around · WASD to walk · E to open a device','info')},400)}
+function buildStart(){const last=store.get('last',null);const solved=SC.MISSIONS.filter(m=>prog[m.id]).length;
+ $('#startList').innerHTML=SC.MISSIONS.map((m,i)=>`<button class="sm-card ${prog[m.id]?'done':''}" data-id="${m.id}"><span class="mn">${m.id==='sandbox'?'∞':i+1}</span><span class="txt"><b>${esc(m.title)}</b><span>${esc(m.lvl)}</span></span>${prog[m.id]?'<span class="ck">✓</span>':''}</button>`).join('');
+ $$('#startList .sm-card').forEach(b=>b.onclick=()=>{audio();start(b.dataset.id)});
+ const first=SC.MISSIONS.find(m=>!prog[m.id])||SC.MISSIONS[0];$('#playBtn').textContent=solved?`Continue: ${first.title}`:`Start your first shift`;$('#playBtn').onclick=()=>{audio();start(first.id)};$('#progTxt').textContent=`${solved} of ${SC.MISSIONS.length-1} tickets solved`}
+function openSettings(){if(document.pointerLockElement)document.exitPointerLock();const el=$('#settings');el.hidden=false;
+ el.innerHTML=`<div class="mwrap sm"><header><h2>Settings</h2><button class="x" id="sclose" aria-label="Close">✕</button></header><div class="form">
+ <label>Graphics<select id="s_q"><option value="high">High (shadows, bloom, MSAA)</option><option value="medium">Medium</option><option value="low">Low (fast on older laptops)</option></select></label>
+ <label>Packet speed<select id="s_sp"><option value="slow">Slow motion</option><option value="normal">Normal</option><option value="fast">Fast</option></select></label>
+ <label>Mouse sensitivity<input type="range" id="s_se" min=".3" max="2.5" step=".1" value="${CFG.sens}"></label><label class="tl"><span class="tog"><input type="checkbox" id="s_in" ${CFG.invert?'checked':''}><span></span></span>Invert mouse Y</label>
+ <label class="tl"><span class="tog"><input type="checkbox" id="s_so" ${CFG.sound?'checked':''}><span></span></span>Sound</label></div>
+ <p class="note">Controls: WASD walk · Shift run · mouse look · click use tool · E open device · 1 hand · 2 Cat6 · 3 fiber · 4 tester · Q drop cable · Z undo unplug · M map · P packets · H mentor · G hint · Esc close</p></div>`;
+ $('#s_q').value=CFG.quality;$('#s_sp').value=CFG.speed;$('#sclose').onclick=()=>el.hidden=true;
+ const sv=()=>{CFG.quality=$('#s_q').value;CFG.speed=$('#s_sp').value;CFG.sens=+$('#s_se').value;CFG.invert=$('#s_in').checked;CFG.sound=$('#s_so').checked;store.set('cfg',CFG);GFX.quality(qualityOf(CFG.quality));S.hop=SPEEDS[CFG.speed];if(!CFG.sound&&humG)humG.gain.value=0;$$('#spd button').forEach(x=>x.classList.toggle('on',x.dataset.s===CFG.speed))};
+ $$('#settings select,#settings input').forEach(i=>i.onchange=sv)}
+$('#bMis').onclick=openMissions;$('#bMap').onclick=()=>toggleMap();$('#bCap').onclick=()=>toggleCap();$('#bAi').onclick=()=>toggleAi();$('#bSet').onclick=openSettings;$('#mapx').onclick=()=>toggleMap(false);$('#capx').onclick=()=>toggleCap(false);$('#aix').onclick=()=>toggleAi(false);
+$('#tkMin').onclick=()=>{st.tkMin=!st.tkMin;$('#ticket').classList.toggle('min',st.tkMin)};
+
+/* ---------- loop ---------- */
+SC.build();settle(6);WORLD.build();drawBoard();buildStart();
+let last=performance.now(),scrT=0,hovT=0;
+function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;st.t+=dt;
+ NL.tick(dt);
+ if(st.started&&!st.panel&&!st.mapOpen)move(dt);
+ if(needCables){needCables=false;WORLD.rebuildCables()}
+ if(st.started){cam.pos=[st.pos[0],1.65+Math.sin(st.bob)*.025*Math.min(1,Math.hypot(...st.vel)/2.5),st.pos[2]];cam.yaw=st.yaw;cam.pitch=st.pitch}
+ else{const a=st.t*.06;cam.pos=[4.6+Math.sin(a)*1.4,1.55,4.6+Math.cos(a)*.6];cam.yaw=-.35+Math.sin(a)*.25;cam.pitch=-.06}
+ if(glOk){const f=[Math.cos(cam.pitch)*Math.sin(cam.yaw),Math.sin(cam.pitch),-Math.cos(cam.pitch)*Math.cos(cam.yaw)];
+  hovT-=dt;if(st.started&&hovT<=0){hovT=.05;st.hover=anyOverlay()?null:WORLD.pick(cam.pos,f);if(st.hover&&st.hover.dev)st.lastDev=st.hover.dev}
+  cam.fwd=f;WORLD.held(cam,st.started?st.tool:'',st.pending);GFX.frame(cam,WORLD.glows(st.t,S.now),st.t)}
+ if(st.started)hud();
+ scrT-=dt;if(scrT<=0){scrT=.8;drawScreens()}if(boardT>0){boardT-=dt;if(boardT<=0)drawBoard()}
+ if(checkT>0){checkT-=dt;if(checkT<=0){checkT=0;renderTicket()}}
+ if(Math.floor(st.t*2)!==Math.floor((st.t-dt)*2)&&st.started)renderTicket();
+ if(st.mapOpen)drawMapPackets();if(st.capOpen)drawCap();
+ if(humG&&CFG.sound){const inRoom=st.pos[0]<9&&st.pos[2]<10;humG.gain.value+=((st.started?(inRoom?.16:.035):.05)-humG.gain.value)*.05}
+ requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+window.addEventListener('resize',()=>GFX.resize());
+globalThis.NETLAB={st,NL,SC,WORLD,GFX,loadMission,openPanel,diagnose,start};
+})();

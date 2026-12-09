@@ -1,0 +1,250 @@
+/* ===== CLI: IOS-style for network devices, Windows-style for hosts ===== */
+const CLI=(()=>{const{ip2n:I,n2ip:N,len2mask,mask2len,S}=NL;
+const pad=(s,n)=>(String(s)+' '.repeat(n)).slice(0,Math.max(n,String(s).length));
+function sess(d){if(!d.sess)d.sess={mode:NL.isHostT(d.type)?'host':'user',ifs:[],pool:null,vlan:null,hist:[],busy:false};return d.sess}
+function prompt(d){const s=sess(d),h=d.name;return{host:'C:\\Users\\'+(d.type==='server'?'Administrator':'staff')+'>',user:h+'>',priv:h+'#',config:h+'(config)#',if:h+(s.ifs.length>1?'(config-if-range)#':'(config-if)#'),vlan:h+'(config-vlan)#',pool:h+'(dhcp-config)#'}[s.mode]}
+const flag=k=>{S.flags[k]=true;NL.emit('flags')};
+
+/* ---------- interface name parsing ---------- */
+function getIf(d,toks,i,create){const a=toks[i];if(!a)return null;let s=a,used=1;
+ if(/^[a-z]+$/i.test(a)&&toks[i+1]&&/^[\d\/\-.]+$/.test(toks[i+1])){s=a+toks[i+1];used=2}
+ const m=s.toLowerCase().match(/^(v|vl|vla|vlan)(\d+)$/);
+ if(m&&NL.isSwitchT(d.type)){const v=+m[1+1];return{f:NL.svi(d,v,create),used,svi:v}}
+ return{f:NL.ifByName(d,s),used}}
+function ifRange(d,rest){const out=[];for(const part of rest.split(',')){const t=part.trim().replace(/\s*-\s*/,'-');const m=t.match(/^([a-z]+)\s*([\d\/]*\/)?(\d+)(?:-(\d+))?$/i);if(!m)return null;
+ const[,p,mid,a,b]=m;for(let i=+a;i<=+(b||a);i++){const f=NL.ifByName(d,p+(mid||'')+i);if(!f)return null;out.push(f)}}return out}
+
+/* ---------- command table ---------- */
+const C=[];const add=(modes,pat,fn,help)=>C.push({modes:modes.split(' '),w:pat.split(' '),fn,help:help||''});
+const EX='user priv',PR='priv',CF='config',IF='if';
+const isKw=w=>!w.startsWith('<');
+function match(cmd,toks,d){const args=[];let i=0;
+ for(let k=0;k<cmd.w.length;k++){const w=cmd.w[k];const t=toks[i];
+  if(w==='<rest>'){const r=toks.slice(i).join(' ');if(!r&&!cmd.w[k].endsWith('?'))return{fail:i,inc:true};args.push(r);i=toks.length;continue}
+  if(w==='[rest]'){args.push(toks.slice(i).join(' '));i=toks.length;continue}
+  if(t===undefined)return{fail:i,inc:true};
+  if(w==='<if>'){const r=getIf(d,toks,i,true);if(!r||!r.f)return{fail:i};args.push(r.f);i+=r.used;continue}
+  if(w==='<ip>'||w==='<mask>'){const n=I(t);if(n===null)return{fail:i};args.push(n);i++;continue}
+  if(w==='<n>'){if(!/^\d+$/.test(t))return{fail:i};args.push(+t);i++;continue}
+  if(w==='<word>'){args.push(t);i++;continue}
+  const opts=w.split('|');const hit=opts.find(o=>o.toLowerCase().startsWith(t.toLowerCase()));if(!hit)return{fail:i};
+  if(opts.length>1)args.push(hit);i++}
+ if(i<toks.length)return{fail:i};return{args}}
+
+/* exec */
+add('user','enable',(d,s)=>{s.mode='priv'},'Turn on privileged commands');
+add(PR,'disable',(d,s)=>{s.mode='user'},'Turn off privileged commands');
+add(PR,'configure terminal',(d,s,a,o)=>{s.mode='config';o('Enter configuration commands, one per line.  End with CNTL/Z.')},'Enter configuration mode');
+add(EX,'ping <rest>',(d,s,a,o)=>iosPing(d,a[0],o),'Send echo messages');
+add(EX,'traceroute <rest>',(d,s,a,o)=>iosTrace(d,a[0],o),'Trace route to destination');
+add(EX,'show ip interface brief',(d,s,a,o)=>{flag('cmd:'+d.name+':show ip interface brief');o(showIpBrief(d))},'Brief summary of IP status');
+add(EX,'show running-config',(d,s,a,o)=>o(runConf(d)),'Current operating configuration');
+add(EX,'show startup-config',(d,s,a,o)=>o(d.startup||'startup-config is not present'),'Contents of startup configuration');
+add(EX,'show ip route',(d,s,a,o)=>o(showRoute(d)),'IP routing table');
+add(EX,'show ip arp',(d,s,a,o)=>o(showArp(d)),'IP ARP table');
+add(EX,'show arp',(d,s,a,o)=>o(showArp(d)),'ARP table');
+add(EX,'show mac address-table',(d,s,a,o)=>o(showMac(d)),'MAC forwarding table');
+add(EX,'show vlan brief',(d,s,a,o)=>{flag('cmd:'+d.name+':show vlan');o(showVlan(d))},'VLAN summary');
+add(EX,'show vlan',(d,s,a,o)=>{flag('cmd:'+d.name+':show vlan');o(showVlan(d))},'VLAN information');
+add(EX,'show interfaces status',(d,s,a,o)=>o(showStatus(d)),'Port status');
+add(EX,'show interfaces trunk',(d,s,a,o)=>o(showTrunk(d)),'Trunk ports');
+add(EX,'show interfaces <if>',(d,s,a,o)=>o(showIf(d,a[0])),'Interface details');
+add(EX,'show ip dhcp binding',(d,s,a,o)=>o(showBind(d)),'DHCP address bindings');
+add(EX,'show ip nat translations',(d,s,a,o)=>o(showNat(d)),'NAT translation table');
+add(EX,'show access-lists',(d,s,a,o)=>o(showAcl(d)),'Access lists');
+add(EX,'show cdp neighbors',(d,s,a,o)=>o(showCdp(d)),'Directly connected neighbours');
+add(EX,'show version',(d,s,a,o)=>o(`NetLab OS Software, ${d.model}\nUptime is ${Math.floor(S.now/60)} minutes\n${d.ifs.filter(f=>f.kind!=='wifi').length} interfaces\nConfiguration register is 0x2102`),'System version');
+add(PR,'copy running-config startup-config',(d,s,a,o)=>{d.startup=runConf(d);d.saved=true;o('Destination filename [startup-config]?\nBuilding configuration...\n[OK]')},'Save the configuration');
+add(PR,'write memory',(d,s,a,o)=>{d.startup=runConf(d);d.saved=true;o('Building configuration...\n[OK]')},'Save the configuration');
+add(PR,'clear ip nat translation *',(d,s,a,o)=>{d.nat.table.clear()},'Clear NAT table');
+add(PR,'clear mac address-table',(d)=>{d.mact.clear()},'Clear MAC table');
+add(PR,'clear arp-cache',(d)=>{d.arp.clear()},'Clear ARP cache');
+add(EX,'exit',(d,s)=>{s.mode='user'},'Exit');
+/* config */
+add(CF,'hostname <word>',(d,s,a)=>{d.name=a[0];NL.emit('rename',d)},'Set system name');
+add(CF+' '+IF,'interface range <rest>',(d,s,a,o)=>{const L=ifRange(d,a[0]);if(!L||!L.length)return o('% Invalid interface range');s.ifs=L;s.mode='if'},'Configure a range of interfaces');
+add(CF+' '+IF,'interface <if>',(d,s,a,o)=>{s.ifs=[a[0]];s.mode='if'},'Select an interface');
+add(CF,'vlan <n>',(d,s,a,o)=>{if(!NL.isSwitchT(d.type))return o('% VLANs need a switch');if(a[0]<1||a[0]>4094)return o('% Bad VLAN id');if(!d.vlans.has(a[0]))d.vlans.set(a[0],'VLAN'+String(a[0]).padStart(4,'0'));s.vlan=a[0];s.mode='vlan';NL.emit('cfg',d)},'Create or edit a VLAN');
+add(CF,'no vlan <n>',(d,s,a,o)=>{if(a[0]===1)return o('%Default VLAN 1 may not be deleted.');d.vlans.delete(a[0]);NL.emit('cfg',d)},'Delete a VLAN');
+add(CF,'ip routing',(d,s,a,o)=>{if(d.type!=='l3switch'&&d.type!=='router')return o('% This switch cannot route (Layer 2 only)');d.ipRouting=true},'Enable IP routing');
+add(CF,'no ip routing',(d)=>{if(d.type==='l3switch')d.ipRouting=false},'Disable IP routing');
+add(CF,'ip route <ip> <mask> <ip>',(d,s,a,o)=>{if(!NL.validMask(a[1]))return o('% Inconsistent address and mask');if(!d.routes.some(r=>r.net===a[0]&&r.mask===a[1]&&r.via===a[2]))d.routes.push({net:(a[0]&a[1])>>>0,mask:a[1],via:a[2]});NL.emit('cfg',d)},'Add a static route');
+add(CF,'no ip route <ip> <mask> <ip>',(d,s,a)=>{d.routes=d.routes.filter(r=>!(r.net===a[0]&&r.mask===a[1]&&r.via===a[2]));NL.emit('cfg',d)},'Remove a static route');
+add(CF,'no ip route <ip> <mask>',(d,s,a)=>{d.routes=d.routes.filter(r=>!(r.net===a[0]&&r.mask===a[1]));NL.emit('cfg',d)},'Remove static routes');
+add(CF,'ip default-gateway <ip>',(d,s,a)=>{d.gw=a[0]},'Gateway for a Layer 2 switch');
+add(CF,'ip dhcp pool <word>',(d,s,a,o)=>{let p=d.pools.find(x=>x.name===a[0]);if(!p){p={name:a[0]};d.pools.push(p)}s.pool=p;s.mode='pool'},'Create a DHCP pool');
+add(CF,'no ip dhcp pool <word>',(d,s,a)=>{d.pools=d.pools.filter(x=>x.name!==a[0])},'Delete a DHCP pool');
+add(CF,'ip dhcp excluded-address <ip> [rest]',(d,s,a)=>{const b=I(a[1])||a[0];d.excl.push([a[0],b])},'Addresses DHCP must not hand out');
+add(CF,'ip nat inside source list <n> interface <if> overload',(d,s,a,o)=>{if(d.type!=='router')return o('% NAT is configured on the router');d.nat.over=true;d.nat.list=a[0];d.nat.ifc=a[1].name;NL.emit('cfg',d)},'PAT: share the outside address');
+add(CF,'no ip nat inside source list <n> interface <if> overload',(d)=>{d.nat.over=false;d.nat.list=null},'Remove PAT');
+add(CF,'no ip nat inside source [rest]',(d)=>{d.nat.over=false;d.nat.list=null},'Remove PAT');
+add(CF,'access-list <n> <rest>',(d,s,a,o)=>aclAdd(d,a[0],a[1],o),'Add an access-list entry');
+add(CF,'no access-list <n>',(d,s,a)=>{delete d.acls[a[0]];NL.emit('cfg',d)},'Delete an access list');
+add(CF+' '+IF+' vlan pool','do <rest>',(d,s,a,o)=>{const m=s.mode;s.mode='priv';const r=run(d,a[0],o,true);s.mode=m;return r},'Run an exec command');
+add(CF+' '+IF+' vlan pool','end',(d,s)=>{s.mode='priv';s.ifs=[]},'Back to privileged mode');
+add(CF,'exit',(d,s)=>{s.mode='priv'},'Exit configuration mode');
+add(IF+' vlan pool','exit',(d,s)=>{s.mode='config';s.ifs=[]},'Exit to global configuration');
+/* interface */
+const each=(s,fn)=>{for(const f of s.ifs)fn(f)};
+const needL3=(f,o)=>{if(f.sw){o(`% ${f.name} is a switch port. Use "no switchport" first (L3 switch) or configure an SVI (interface vlan X).`);return false}return true};
+add(IF,'ip address <ip> <mask>',(d,s,a,o)=>each(s,f=>{if(!needL3(f,o))return;if(!NL.validMask(a[1]))return o('% Bad mask');
+ const clash=NL.l3ifs(d).find(x=>x!==f&&x.ip&&x.mask&&NL.same(x.ip,a[0],x.mask));if(clash)return o(`% ${N(a[0])} overlaps with ${clash.name}`);f.ip=a[0];f.mask=a[1];f.dhcpc=false;NL.emit('cfg',d)}),'Set the IP address');
+add(IF,'ip address dhcp',(d,s,a,o)=>each(s,f=>{if(!needL3(f,o))return;f.dhcpc=true;NL.dhcpStart(d,f)}),'Get the address from DHCP');
+add(IF,'no ip address',(d,s)=>each(s,f=>{f.ip=0;f.mask=0;NL.emit('cfg',d)}),'Remove the IP address');
+add(IF,'shutdown',(d,s,a,o)=>each(s,f=>{f.admin=false;o(`%LINK-5-CHANGED: Interface ${f.name}, changed state to administratively down`);NL.emit('links')}),'Disable the interface');
+add(IF,'no shutdown',(d,s,a,o)=>each(s,f=>{f.admin=true;const up=NL.ifUp(f);o(`%LINK-5-CHANGED: Interface ${f.name}, changed state to ${up?'up':'down'}`);if(up)o(`%LINEPROTO-5-UPDOWN: Line protocol on Interface ${f.name}, changed state to up`);NL.emit('links');if(f.link){const p=NL.peer(f);if(p&&NL.isHostT(p.dev.type)&&p.dev.dhcp)NL.later(1,()=>NL.dhcpStart(p.dev,p))}}),'Enable the interface');
+add(IF,'description <rest>',(d,s,a)=>each(s,f=>{f.desc=a[0]}),'Interface description');
+add(IF,'switchport mode access|trunk',(d,s,a,o)=>each(s,f=>{if(!f.sw)return o('% Not a switch port');f.sw.mode=a[0];NL.emit('cfg',d)}),'Access or trunk');
+add(IF,'switchport access vlan <n>',(d,s,a,o)=>each(s,f=>{if(!f.sw)return o('% Not a switch port');if(!d.vlans.has(a[0])){d.vlans.set(a[0],'VLAN'+String(a[0]).padStart(4,'0'));o(`% Access VLAN does not exist. Creating vlan ${a[0]}`)}f.sw.vlan=a[0];NL.emit('cfg',d)}),'Set the access VLAN');
+add(IF,'switchport trunk allowed vlan <rest>',(d,s,a,o)=>each(s,f=>{if(!f.sw)return;const t=a[0].trim();if(/^all$/i.test(t)){f.sw.allowed=null;return}
+ let base=[],str=t;const m=t.match(/^(add|remove)\s+(.*)$/i);if(m){base=f.sw.allowed?f.sw.allowed.slice():[];str=m[2]}
+ const L=[];for(const x of str.split(',')){const r=x.trim().split('-').map(Number);for(let v=r[0];v<=(r[1]||r[0]);v++)L.push(v)}
+ if(m&&m[1].toLowerCase()==='remove'){if(!f.sw.allowed){base=[];for(let v=1;v<=4094;v++)base.push(v)}f.sw.allowed=base.filter(v=>!L.includes(v))}else f.sw.allowed=[...new Set(base.concat(L))].sort((a,b)=>a-b);NL.emit('cfg',d)}),'VLANs carried on the trunk');
+add(IF,'switchport trunk native vlan <n>',(d,s,a)=>each(s,f=>{if(f.sw)f.sw.native=a[0]}),'Native (untagged) VLAN');
+add(IF,'switchport trunk encapsulation dot1q',()=>{},'802.1Q tagging');
+add(IF,'switchport nonegotiate',()=>{},'Turn off DTP');
+add(IF,'no switchport',(d,s,a,o)=>each(s,f=>{if(d.type!=='l3switch')return o('% Only a Layer 3 switch has routed ports');if(f.sw){f._sw=f.sw;f.sw=null;NL.emit('cfg',d)}}),'Make it a routed port');
+add(IF,'switchport',(d,s)=>each(s,f=>{if(!f.sw&&f._sw){f.sw=f._sw;f.ip=0;f.mask=0;NL.emit('cfg',d)}}),'Make it a switch port again');
+add(IF,'ip helper-address <ip>',(d,s,a,o)=>each(s,f=>{if(!needL3(f,o))return;f.helper=a[0]}),'DHCP relay to a server');
+add(IF,'no ip helper-address [rest]',(d,s)=>each(s,f=>{f.helper=0}),'Remove DHCP relay');
+add(IF,'ip nat inside|outside',(d,s,a,o)=>each(s,f=>{if(d.type!=='router')return o('% NAT is configured on the router');f.nat=a[0];NL.emit('cfg',d)}),'NAT side of this interface');
+add(IF,'no ip nat inside|outside',(d,s)=>each(s,f=>{f.nat=null}),'Remove NAT side');
+add(IF,'ip access-group <n> in|out',(d,s,a,o)=>each(s,f=>{if(!needL3(f,o))return;if(a[1]==='in')f.aclIn=a[0];else f.aclOut=a[0];if(!d.acls[a[0]])o(`% Warning: access-list ${a[0]} does not exist yet (everything is permitted until it does)`);NL.emit('cfg',d)}),'Apply an ACL');
+add(IF,'no ip access-group <n> in|out',(d,s,a)=>each(s,f=>{if(a[1]==='in')f.aclIn=null;else f.aclOut=null;NL.emit('cfg',d)}),'Remove an ACL');
+add(IF,'no ip access-group [rest]',(d,s)=>each(s,f=>{f.aclIn=null;f.aclOut=null}),'Remove ACLs');
+add(IF,'speed auto|10|100|1000',()=>{},'Port speed');
+add(IF,'duplex auto|full|half',()=>{},'Duplex');
+/* vlan */
+add('vlan','name <word>',(d,s,a)=>{d.vlans.set(s.vlan,a[0]);NL.emit('cfg',d)},'VLAN name');
+/* pool */
+add('pool','network <ip> <mask>',(d,s,a)=>{s.pool.net=(a[0]&a[1])>>>0;s.pool.mask=a[1]},'Pool subnet');
+add('pool','default-router <ip>',(d,s,a)=>{s.pool.gw=a[0]},'Gateway handed to clients');
+add('pool','dns-server <ip>',(d,s,a)=>{s.pool.dns=a[0]},'DNS server handed to clients');
+
+function aclAdd(d,n,rest,o){const t=rest.trim().split(/\s+/);const act=(t.shift()||'').toLowerCase();
+ if(!/^(permit|deny)$/.test(act))return o('% Use: access-list N permit|deny ...');
+ const wc=(t)=>{const a=t.shift();if(a===undefined)return null;if(a==='any')return{any:true};if(a==='host'){const h=I(t.shift());return h===null?null:{ip:h,wc:0}}
+  const ip=I(a);if(ip===null)return null;const nx=t[0]!==undefined&&I(t[0])!==null?I(t.shift()):0;return{ip,wc:nx}};
+ let r;if(n<100){const src=wc(t);if(!src)return o('% Invalid source');r={action:act,src}}
+ else{const proto=(t.shift()||'').toLowerCase();if(!/^(ip|tcp|udp|icmp)$/.test(proto))return o('% Protocol must be ip, tcp, udp or icmp');
+  const src=wc(t),dst=wc(t);if(!src||!dst)return o('% Invalid address');let port=0;
+  if(t[0]==='eq'){t.shift();const p=t.shift();port={www:80,http:80,domain:53,dns:53,bootps:67,bootpc:68}[p]||+p}r={action:act,ext:true,proto,src,dst,port}}
+ (d.acls[n]=d.acls[n]||[]).push(r);NL.emit('cfg',d)}
+const wcs=w=>w.any?'any':w.wc===0?'host '+N(w.ip):N(w.ip)+' '+N(w.wc);
+const aclLine=(n,r)=>`access-list ${n} ${r.action} ${r.ext?r.proto+' ':''}${wcs(r.src)}${r.ext?' '+wcs(r.dst):''}${r.port?' eq '+r.port:''}`;
+
+/* ---------- show output ---------- */
+function stat(f){if(!f.admin)return['administratively down','down'];const u=NL.ifUp(f);return[u?'up':'down',u?'up':'down']}
+function showIpBrief(d){let s='Interface              IP-Address      OK? Method Status                Protocol\n';
+ const L=d.ifs.filter(f=>f.kind!=='wifi').concat([...d.svis.values()]);
+ for(const f of L){const[a,b]=stat(f);s+=pad(f.name,23)+pad(f.ip?N(f.ip):'unassigned',16)+'YES '+pad(f.dhcpc?'DHCP':f.ip?'manual':'unset',7)+pad(a,22)+b+'\n'}return s}
+function showRoute(d){if(!d.ipRouting&&d.type!=='router')return 'Default gateway is '+(d.gw?N(d.gw):'not set')+'\n\nHost routing (no IP routing on this device)';
+ let s='Codes: C - connected, S - static, * - candidate default\n\n';const rs=NL.routesOf(d);const def=rs.find(r=>r.mask===0);
+ s+='Gateway of last resort is '+(def?N(def.via)+' to network 0.0.0.0':'not set')+'\n\n';
+ rs.sort((a,b)=>a.net-b.net||b.mask-a.mask);
+ for(const r of rs){const p=N(r.net)+'/'+mask2len(r.mask);s+=r.type==='C'?`C       ${p} is directly connected, ${r.ifc.name}\n`:`S${r.mask===0?'*':' '}      ${p} [1/0] via ${N(r.via)}\n`}return s}
+function showArp(d){let s='Protocol  Address          Age (min)  Hardware Addr      Type   Interface\n';
+ for(const f of NL.l3ifs(d))if(f.ip)s+='Internet  '+pad(N(f.ip),17)+pad('-',11)+pad(f.mac,19)+'ARPA   '+f.name+'\n';
+ for(const[ip,e]of d.arp)s+='Internet  '+pad(N(ip),17)+pad(Math.floor((S.now-e.t)/60),11)+pad(e.mac,19)+'ARPA   '+e.ifc.name+'\n';return s}
+function showMac(d){if(!NL.isSwitchT(d.type))return '% Not a switch';let s='          Mac Address Table\n-------------------------------------------\nVlan    Mac Address         Type        Ports\n----    -----------         --------    -----\n';
+ for(const[k,e]of d.mact){const[v,m]=k.split('|');s+=pad(v,8)+pad(m,20)+pad('DYNAMIC',12)+e.ifc.name+'\n'}return s+`Total Mac Addresses for this criterion: ${d.mact.size}`}
+function showVlan(d){if(!NL.isSwitchT(d.type))return '% Not a switch';let s='VLAN Name                             Status    Ports\n---- -------------------------------- --------- -------------------------------\n';
+ for(const[v,n]of[...d.vlans].sort((a,b)=>a[0]-b[0])){const ps=d.ifs.filter(f=>f.sw&&f.sw.mode==='access'&&f.sw.vlan===v).map(f=>f.name);
+  const lines=[];for(let i=0;i<ps.length;i+=4)lines.push(ps.slice(i,i+4).join(', '));s+=pad(v,5)+pad(n,33)+pad('active',10)+(lines[0]||'')+'\n';for(const l of lines.slice(1))s+=' '.repeat(48)+l+'\n'}
+ const orphan=[...new Set(d.ifs.filter(f=>f.sw&&f.sw.mode==='access'&&!d.vlans.has(f.sw.vlan)).map(f=>f.sw.vlan))];
+ if(orphan.length)s+=`\n! Ports assigned to missing VLAN(s) ${orphan.join(', ')} are inactive`;return s}
+function showStatus(d){let s='Port       Name               Status       Vlan       Duplex  Speed Type\n';
+ for(const f of d.ifs){if(f.kind==='wifi')continue;const st=!f.admin?'disabled':NL.ifUp(f)?'connected':'notconnect';const v=!f.sw?'routed':f.sw.mode==='trunk'?'trunk':f.sw.vlan;
+  s+=pad(f.name,11)+pad((f.desc||'').slice(0,18),19)+pad(st,13)+pad(v,11)+pad('a-full',8)+pad(f.kind==='fiber'?'a-1000':f.name.startsWith('Fa')?'a-100':'a-1000',7)+(f.kind==='fiber'?'1000BaseSX SFP':'10/100/1000BaseTX')+'\n'}return s}
+function showTrunk(d){const T=d.ifs.filter(f=>f.sw&&f.sw.mode==='trunk');if(!T.length)return 'No trunk ports.';let s='Port        Mode         Encapsulation  Status        Native vlan\n';
+ for(const f of T)s+=pad(f.name,12)+pad('on',13)+pad('802.1q',15)+pad(NL.ifUp(f)?'trunking':'not-trunking',14)+f.sw.native+'\n';
+ s+='\nPort        Vlans allowed on trunk\n';for(const f of T)s+=pad(f.name,12)+(f.sw.allowed?f.sw.allowed.join(','):'1-4094')+'\n';return s}
+function showIf(d,f){if(!f)return '% Invalid interface';const[a,b]=stat(f);const p=NL.peer(f);
+ return `${f.name} is ${a}, line protocol is ${b}\n  Hardware is ${f.kind==='fiber'?'1000BaseSX SFP':f.isSvi?'EtherSVI':'Gigabit Ethernet'}, address is ${f.mac}\n`+(f.ip?`  Internet address is ${N(f.ip)}/${mask2len(f.mask)}\n`:'')+(f.desc?`  Description: ${f.desc}\n`:'')+(p?`  Connected to ${p.dev.name} ${p.name} (${f.link.kind==='fiber'?'fiber':'Cat6'})\n`:'')+`  ${f.rx} packets input, ${f.tx} packets output`}
+function showBind(d){let s='IP address       Client-ID/Hardware address  Lease expiration  Type\n';for(const p of d.pools)for(const[m,ip]of Object.entries(p.leases||{}))s+=pad(N(ip),17)+pad(m,28)+pad('1 day',18)+'Automatic\n';return s}
+function showNat(d){let s='Pro  Inside global         Inside local          Outside global\n';for(const[k,e]of d.nat.table)s+=pad(e.proto,5)+pad(N(e.pub)+':'+k.slice(1),22)+pad(N(e.ip)+':'+(e.port||e.id),22)+N(e.dst)+'\n';return d.nat.table.size?s:s+'(empty: no traffic has been translated yet)'}
+function showAcl(d){const ks=Object.keys(d.acls);if(!ks.length)return 'No access lists configured.';let s='';for(const n of ks){s+=`${+n<100?'Standard':'Extended'} IP access list ${n}\n`;d.acls[n].forEach((r,i)=>{s+=`    ${(i+1)*10} ${aclLine(n,r).replace(/^access-list \d+ /,'')}${r.hits?` (${r.hits} matches)`:''}\n`})}return s}
+function showCdp(d){let s='Device ID        Local Intrfce     Platform           Port ID\n';for(const f of d.ifs){const p=NL.peer(f);if(!p||!NL.linkUp(f))continue;s+=pad(p.dev.name,17)+pad(f.name,18)+pad(p.dev.model.split(' ')[0],19)+p.name+'\n'}return s}
+function runConf(d){const L=['Building configuration...','','Current configuration:','!','hostname '+d.name,'!'];
+ if(d.type==='l3switch'&&d.ipRouting)L.push('ip routing','!');
+ for(const p of d.pools){L.push('ip dhcp pool '+p.name);if(p.mask)L.push(' network '+N(p.net)+' '+N(p.mask));if(p.gw)L.push(' default-router '+N(p.gw));if(p.dns)L.push(' dns-server '+N(p.dns));L.push('!')}
+ if(NL.isSwitchT(d.type))for(const[v,n]of d.vlans)if(v!==1)L.push('vlan '+v,' name '+n,'!');
+ for(const f of d.ifs.concat([...d.svis.values()])){if(f.kind==='wifi')continue;L.push('interface '+f.name);if(f.desc)L.push(' description '+f.desc);
+  if(f.sw){if(f.sw.mode==='trunk'){L.push(' switchport mode trunk');if(f.sw.allowed)L.push(' switchport trunk allowed vlan '+f.sw.allowed.join(','));if(f.sw.native!==1)L.push(' switchport trunk native vlan '+f.sw.native)}else{if(f.sw.vlan!==1)L.push(' switchport access vlan '+f.sw.vlan);L.push(' switchport mode access')}}
+  else{if(d.type==='l3switch'&&!f.isSvi)L.push(' no switchport');L.push(f.dhcpc?' ip address dhcp':f.ip?' ip address '+N(f.ip)+' '+N(f.mask):' no ip address')}
+  if(f.helper)L.push(' ip helper-address '+N(f.helper));if(f.nat)L.push(' ip nat '+f.nat);if(f.aclIn)L.push(' ip access-group '+f.aclIn+' in');if(f.aclOut)L.push(' ip access-group '+f.aclOut+' out');
+  if(!f.admin)L.push(' shutdown');L.push('!')}
+ if(d.nat.over)L.push(`ip nat inside source list ${d.nat.list} interface ${d.nat.ifc} overload`);
+ for(const r of d.routes)L.push('ip route '+N(r.net)+' '+N(r.mask)+' '+N(r.via));
+ if(d.type==='switch'&&d.gw)L.push('ip default-gateway '+N(d.gw));
+ for(const n of Object.keys(d.acls))for(const r of d.acls[n])L.push(aclLine(n,r));
+ L.push('!','end');return L.join('\n')}
+
+/* ---------- ping / traceroute ---------- */
+const rtt=()=>Math.max(1,Math.round(1+Math.random()*3));
+async function target(d,t,o){t=(t||'').trim().split(/\s+/)[0];if(!t){o('% Incomplete command.');return null}const n=I(t);if(n!==null)return n;
+ if(!d.dns&&!NL.isHostT(d.type)){o(`Translating "${t}"...domain server (255.255.255.255)\n% Unrecognized host or address, or protocol not running.`);return null}
+ const r=await NL.resolve(d,t);if(r.err){o(NL.isHostT(d.type)?`Ping request could not find host ${t}. Please check the name and try again.`:`% Unrecognized host or address: ${t}`);if(r.err==='nx'||r.err==='timeout')flag('nslookup-fail');return null}return r.ip}
+async function iosPing(d,t,o){const ip=await target(d,t,o);if(ip===null)return;o(`Type escape sequence to abort.\nSending 5, 100-byte ICMP Echos to ${N(ip)}, timeout is 2 seconds:`);
+ let line='',ok=0;for(let i=1;i<=5;i++){const r=await NL.ping(d,ip,{seq:i});const c=r.err?'.':r.type===0?'!':r.type===3?'U':'.';if(c==='!')ok++;line+=c;o(c,'inline')}
+ o(`\nSuccess rate is ${ok*20} percent (${ok}/5)`)}
+async function iosTrace(d,t,o){const ip=await target(d,t,o);if(ip===null)return;o(`Type escape sequence to abort.\nTracing the route to ${N(ip)}\n`);
+ for(let h=1;h<=12;h++){const r=await NL.ping(d,ip,{ttl:h,seq:100+h});if(r.err){o(`  ${h}   *    *    *`);if(h>=4&&r.err)break;continue}o(`  ${h} ${N(r.from)} ${rtt()} msec ${rtt()} msec ${rtt()} msec`);if(r.type===0||r.type===3)break}}
+
+/* ---------- Windows-style host shell ---------- */
+async function hostCmd(d,line,o){const t=line.trim().split(/\s+/);const c=(t[0]||'').toLowerCase();const f=d.ifs.find(x=>x.kind==='wifi'&&x.link)||d.ifs[0];
+ const flagCmd=()=>flag('cmd:'+d.name+':'+c);
+ if(!c)return;
+ if(c==='help'||c==='?')return o('Commands: ipconfig [/all | /renew | /release], ping <host> [-n N], tracert <host>, nslookup <name>, arp -a, curl <url>, hostname, getmac, cls');
+ if(c==='cls')return o('','clear');
+ if(c==='hostname')return o(d.name);
+ if(c==='getmac')return o(d.ifs.map(x=>x.mac.replace(/:/g,'-').toUpperCase()+'   '+x.name).join('\n'));
+ if(c==='ipconfig'){flagCmd();const a=(t[1]||'').toLowerCase();
+  if(a==='/release'){f.ip=0;f.mask=0;d.gw=0;NL.emit('cfg',d);return o(`Ethernet adapter ${f.name}: address released.`)}
+  if(a==='/renew'){if(!d.dhcp)return o('The adapter uses a static address. Switch it to DHCP in the IP settings tab first.');if(!NL.linkUp(f))return o(`An error occurred while renewing interface ${f.name}: the media is disconnected.`);
+   o('Renewing...');NL.dhcpStart(d,f);const t0=S.now;await new Promise(res=>{const iv=setInterval(()=>{if(d.dhcpState&&(d.dhcpState.phase==='bound'||d.dhcpState.phase==='failed')||S.now-t0>60){clearInterval(iv);res()}},100)});
+   if(d.dhcpState.phase!=='bound')o('An error occurred while renewing: unable to contact your DHCP server. Request has timed out.');}
+  let s='\nWindows IP Configuration\n';for(const x of d.ifs){const name=x.kind==='wifi'?'Wireless LAN adapter Wi-Fi':'Ethernet adapter Ethernet';
+   s+=`\n${name}:\n\n`;if(!NL.linkUp(x)){s+='   Media State . . . . . . . . . . . : Media disconnected\n';continue}
+   if(a==='/all')s+=`   Physical Address. . . . . . . . . : ${x.mac.replace(/:/g,'-').toUpperCase()}\n   DHCP Enabled. . . . . . . . . . . : ${d.dhcp?'Yes':'No'}\n`;
+   const apipa=x.ip&&N(x.ip).startsWith('169.254.');
+   s+=`   ${apipa?'Autoconfiguration IPv4 Address':'IPv4 Address. . . . . . . . . . .'} : ${x.ip?N(x.ip):'0.0.0.0'}\n   Subnet Mask . . . . . . . . . . . : ${N(x.mask)}\n   Default Gateway . . . . . . . . . : ${d.gw?N(d.gw):''}\n`;
+   if(a==='/all')s+=`   DNS Servers . . . . . . . . . . . : ${d.dns?N(d.dns):''}\n`}return o(s)}
+ if(c==='ping'){flagCmd();let n=4;const i=t.indexOf('-n');if(i>0){n=Math.min(20,+t[i+1]||4);t.splice(i,2)}const ip=await target(d,t[1],o);if(ip===null)return;
+  o(`\nPinging ${t[1]}${t[1]!==N(ip)?' ['+N(ip)+']':''} with 32 bytes of data:`);let ok=0,lost=0;
+  for(let k=1;k<=n;k++){const r=await NL.ping(d,ip,{seq:k});if(r.err==='noroute'){o('PING: transmit failed. General failure.');lost++;continue}
+   if(r.err){o('Request timed out.');lost++;continue}if(r.type===0){ok++;o(`Reply from ${N(r.from)}: bytes=32 time=${rtt()}ms TTL=${r.ttl}`)}else{lost++;o(`Reply from ${N(r.from)}: ${r.type===11?'TTL expired in transit.':'Destination host unreachable.'}`)}}
+  return o(`\nPing statistics for ${N(ip)}:\n    Packets: Sent = ${n}, Received = ${ok}, Lost = ${n-ok} (${Math.round((n-ok)*100/n)}% loss)`)}
+ if(c==='tracert'||c==='traceroute'){flagCmd();const ip=await target(d,t[1],o);if(ip===null)return;o(`\nTracing route to ${t[1]} [${N(ip)}]\nover a maximum of 15 hops:\n`);
+  for(let h=1;h<=15;h++){const r=await NL.ping(d,ip,{ttl:h,seq:200+h});if(r.err){o(`  ${h}     *        *        *     Request timed out.`);if(h>=4)break;continue}
+   o(`  ${h}    ${rtt()} ms    ${rtt()} ms    ${rtt()} ms  ${N(r.from)}`);if(r.type!==11)break}return o('\nTrace complete.')}
+ if(c==='nslookup'){flagCmd();if(!t[1])return o('Usage: nslookup <name>');if(!d.dns)return o('*** Default servers are not available');o(`Server:  ${N(d.dns)}\n`);
+  const r=await NL.resolve(d,t[1]);if(r.err){flag('nslookup-fail');return o(r.err==='nx'?`*** ${N(d.dns)} can't find ${t[1]}: Non-existent domain`:'DNS request timed out.\n    timeout was 2 seconds.')}
+  return o(`Name:    ${t[1]}\nAddress:  ${N(r.ip)}`)}
+ if(c==='arp'){if(!d.arp.size)return o('No ARP Entries Found.');let s=`\nInterface: ${N(f.ip)} --- 0x${f.name==='wlan0'?'c':'b'}\n  Internet Address      Physical Address      Type\n`;for(const[ip,e]of d.arp)s+='  '+pad(N(ip),22)+pad(e.mac.replace(/:/g,'-'),22)+'dynamic\n';return o(s)}
+ if(c==='curl'||c==='start'){if(!t[1])return o('Usage: curl <url>');const r=await NL.http(d,t[1]);if(r.err)return o(`curl: (${r.err==='nx'?6:7}) ${r.err==='nx'?'Could not resolve host':r.err==='refused'?'Connection refused':r.err==='nodns'?'No DNS server set':'Failed to connect: timed out'}`);
+  return o(`<html><title>${r.title}</title>\n<body>${r.body}</body></html>`)}
+ return o(`'${t[0]}' is not recognized as an internal or external command. Type help.`)}
+
+/* ---------- dispatcher ---------- */
+function run(d,line,o,inner){const s=sess(d);line=line.replace(/\s+$/,'');if(!line.trim())return;
+ if(!inner){s.hist.push(line);if(s.hist.length>60)s.hist.shift()}
+ if(s.mode==='host')return hostCmd(d,line,o);
+ const toks=line.trim().split(/\s+/);
+ if(toks[toks.length-1].endsWith('?'))return o(help(d,line));
+ const cands=C.filter(c=>c.modes.includes(s.mode));let best=-1,inc=false;
+ for(const c of cands){const r=match(c,toks,d);if(r.args){d.saved=false;return c.fn(d,s,r.args,o)}if(r.inc&&r.fail>=toks.length)inc=true;if(r.fail>best)best=r.fail}
+ if(s.mode==='priv'||s.mode==='user'){const w=toks[0].toLowerCase();if(s.mode==='user'&&['configure','show','copy','write'].some(k=>k.startsWith(w))&&w.length>1){if(w.startsWith('sh')||w.startsWith('show')){}else return o('% Use "enable" first to reach privileged mode (#).')}}
+ if(inc)return o('% Incomplete command.');
+ const pos=toks.slice(0,Math.max(0,best)).join(' ').length+(best>0?1:0);
+ return o(' '.repeat(prompt(d).length+pos)+'^\n% Invalid input detected at \'^\' marker.')}
+function help(d,line){const s=sess(d);const toks=line.trim().replace(/\?$/,'').split(/\s+/).filter(Boolean);const partial=!/\s\?$/.test(line)&&!/^\?$/.test(line.trim());
+ const prefix=partial?toks.pop()||'':'';const out=new Map();
+ for(const c of C.filter(c=>c.modes.includes(s.mode))){let ok=true;for(let i=0;i<toks.length;i++){const w=c.w[i];if(!w){ok=false;break}if(isKw(w)&&!w.split('|').some(o=>o.startsWith(toks[i].toLowerCase()))){ok=false;break}}
+  if(!ok)continue;const w=c.w[toks.length];if(!w){out.set('<cr>','');continue}for(const k of w.split('|'))if(k.startsWith(prefix))out.set(k,c.w.length===toks.length+1?c.help:'')}
+ if(!out.size)return '% Unrecognized command';return [...out].map(([k,h])=>'  '+pad(k,24)+h).join('\n')}
+function complete(d,line){const s=sess(d);if(s.mode==='host')return line;const toks=line.split(/\s+/);const last=toks.pop();if(!last)return line;
+ const set=new Set();for(const c of C.filter(c=>c.modes.includes(s.mode))){const w=c.w[toks.length];if(!w||!isKw(w))continue;let ok=true;for(let i=0;i<toks.length;i++){const k=c.w[i];if(isKw(k)&&!k.split('|').some(o=>o.startsWith(toks[i].toLowerCase()))){ok=false;break}}if(ok)for(const k of w.split('|'))if(k.startsWith(last.toLowerCase()))set.add(k)}
+ if(set.size===1)return toks.concat([[...set][0]]).join(' ')+' ';return line}
+function cmds(mode){return C.filter(c=>c.modes.includes(mode)).map(c=>c.w.join(' '))}
+return{run,prompt,sess,complete,runConf,showIpBrief,cmds,aclLine}})();

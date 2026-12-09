@@ -1,0 +1,125 @@
+/* ===== Office network scenario + missions ===== */
+const SC=(()=>{const{ip2n:I,len2mask:M}=NL;
+function setIp(f,ip,len){f.ip=I(ip);f.mask=M(len)}
+function host(d,ip,len,gw,dns){setIp(d.ifs[0],ip,len);d.gw=I(gw);d.dns=dns?I(dns):0;d.dhcp=false}
+function acc(d,name,v){const f=NL.ifByName(d,name);f.sw.mode='access';f.sw.vlan=v;return f}
+function trunk(d,name){const f=NL.ifByName(d,name);f.sw.mode='trunk';return f}
+function link(a,an,b,bn,k){const e=NL.connect(NL.ifByName(a,an),NL.ifByName(b,bn),k||'cu');if(e)console.warn(e)}
+
+function build(){NL.reset();const D=NL.mkDev;
+ const ont=D('isp','ISP-ONT',{label:'Fiber from ISP'});
+ const fw=D('firewall','FW1');fw.fw.def='stateful';
+ const r1=D('router','R1');const core=D('l3switch','CORE');const a1=D('switch','ASW1');const a2=D('switch','ASW2');
+ const dh=D('server','SRV-DNS');const web=D('server','SRV-WEB');
+ const p1=D('pc','STAFF-PC1'),p2=D('pc','STAFF-PC2'),p3=D('pc','STAFF-PC3'),rec=D('pc','RECEPTION'),gpc=D('pc','GUEST-KIOSK');
+ const pr=D('printer','PRINTER');const ap=D('ap','AP1');const lap=D('laptop','LAPTOP');
+ // R1
+ const g0=NL.ifByName(r1,'Gi0/0'),g1=NL.ifByName(r1,'Gi0/1');
+ setIp(g0,'203.0.113.2',30);g0.admin=true;g0.nat='outside';g0.desc='To FW1 / ISP';
+ setIp(g1,'10.0.0.1',30);g1.admin=true;g1.nat='inside';g1.desc='To CORE';
+ r1.routes.push({net:I('10.0.0.0'),mask:M(8),via:I('10.0.0.2')},{net:0,mask:0,via:I('203.0.113.1')});
+ r1.acls[1]=[{action:'permit',src:{ip:I('10.0.0.0'),wc:I('0.255.255.255')}}];r1.nat.over=true;r1.nat.list=1;r1.nat.ifc='Gi0/0';
+ // CORE
+ for(const[v,n]of[[10,'STAFF'],[20,'GUEST'],[99,'SERVERS']])core.vlans.set(v,n);
+ const s10=NL.svi(core,10,1),s20=NL.svi(core,20,1),s99=NL.svi(core,99,1);
+ setIp(s10,'10.0.10.1',24);setIp(s20,'10.0.20.1',24);setIp(s99,'10.0.99.1',24);s10.helper=I('10.0.99.10');s20.helper=I('10.0.99.10');
+ const up=NL.ifByName(core,'Gi1/0/20');up.sw=null;setIp(up,'10.0.0.2',30);up.desc='Routed link to R1';
+ core.routes.push({net:0,mask:0,via:I('10.0.0.1')});
+ trunk(core,'Gi1/0/1').desc='ASW1 uplink';trunk(core,'Gi1/0/21').desc='ASW2 fiber uplink';
+ acc(core,'Gi1/0/10',99).desc='SRV-DNS';acc(core,'Gi1/0/11',99).desc='SRV-WEB';
+ // access switches
+ for(const s of[a1,a2]){s.vlans.set(10,'STAFF');s.vlans.set(20,'GUEST');setIp(NL.svi(s,1,1),s===a1?'10.0.1.11':'10.0.1.12',24)}
+ trunk(a1,'Gi0/1');trunk(a2,'Gi0/2');
+ for(let i=1;i<=12;i++)acc(a1,'Fa0/'+i,10);for(let i=13;i<=24;i++)acc(a1,'Fa0/'+i,20);
+ for(let i=1;i<=12;i++)acc(a2,'Fa0/'+i,10);for(let i=13;i<=24;i++)acc(a2,'Fa0/'+i,20);
+ // servers
+ host(dh,'10.0.99.10',24,'10.0.99.1','10.0.99.10');host(web,'10.0.99.20',24,'10.0.99.1','10.0.99.10');
+ dh.svc.dhcp={on:true,excl:[],pools:[
+  {name:'STAFF',net:I('10.0.10.0'),mask:M(24),gw:I('10.0.10.1'),dns:I('10.0.99.10'),start:I('10.0.10.100'),end:I('10.0.10.199')},
+  {name:'GUEST',net:I('10.0.20.0'),mask:M(24),gw:I('10.0.20.1'),dns:I('8.8.8.8'),start:I('10.0.20.100'),end:I('10.0.20.199')}]};
+ dh.svc.dns={on:true,fwd:I('8.8.8.8'),records:[{name:'intranet.moosa.local',ip:'10.0.99.20'},{name:'printer.moosa.local',ip:'10.0.10.50'},{name:'dns.moosa.local',ip:'10.0.99.10'}]};
+ web.svc.web={on:true,title:'Moosa Academy Intranet',body:'Welcome to the staff intranet. Timetables, the lesson library and the IT helpdesk all live here. This page is served by SRV-WEB at 10.0.99.20 in the SERVERS VLAN.'};
+ for(const p of[p1,p2,p3,rec,gpc,lap])p.dhcp=true;
+ host(pr,'10.0.10.50',24,'10.0.10.1','10.0.99.10');
+ ap.wifi.ssid='Moosa-Guest';ap.wifi.pass='welcome2026';
+ // cabling
+ link(ont,'LAN',fw,'outside');link(fw,'inside',r1,'Gi0/0');link(r1,'Gi0/1',core,'Gi1/0/20');
+ link(core,'Gi1/0/1',a1,'Gi0/1');link(core,'Gi1/0/21',a2,'Gi0/2','fiber');
+ link(core,'Gi1/0/10',dh,'eth0');link(core,'Gi1/0/11',web,'eth0');
+ link(a1,'Fa0/1',p1,'eth0');link(a1,'Fa0/2',p2,'eth0');link(a1,'Fa0/3',p3,'eth0');link(a1,'Fa0/13',gpc,'eth0');link(a1,'Fa0/24',ap,'eth0');
+ link(a2,'Fa0/1',rec,'eth0');link(a2,'Fa0/2',pr,'eth0');
+ return{ont,fw,r1,core,a1,a2,dh,web,p1,p2,p3,rec,gpc,pr,ap,lap}}
+
+const d=n=>NL.dev(n);const ip=(n,i)=>NL.n2ip((NL.dev(n).ifs[i||0]||{}).ip||0);
+const inNet=(n,pre,ifn)=>{const x=NL.dev(n);const f=ifn?NL.ifByName(x,ifn):x.ifs[0];return !!f&&!!f.ip&&NL.n2ip(f.ip).startsWith(pre)};
+const F=k=>!!NL.S.flags[k];
+const pairUp=(a,an,b,bn)=>{const f=NL.ifByName(d(a),an);const o=f&&NL.peer(f);return !!o&&o.dev.name===b&&(!bn||o.name===bn)&&NL.linkUp(f)};
+function probe(dev,ifname,src,dst,proto,port){const x=d(dev);const f=ifname.startsWith('Vlan')?x.svis.get(+ifname.slice(4)):NL.ifByName(x,ifname);if(!f||!f.aclIn)return true;
+ const acl=x.acls[f.aclIn];if(!acl)return true;const p={src:I(src),dst:I(dst)};if(proto==='icmp')p.icmp={type:8};if(proto==='tcp'){p.http={};p.dport=port}if(proto==='udp'){p.dns={};p.dport=port}
+ for(const r of acl){const w=(w,a)=>!w||w.any||((a&~w.wc)>>>0)===((w.ip&~w.wc)>>>0);if(!w(r.src,p.src))continue;if(r.ext){if(!w(r.dst,p.dst))continue;const pr=p.icmp?'icmp':p.dns?'udp':'tcp';if(r.proto!=='ip'&&r.proto!==pr)continue;if(r.port&&r.port!==p.dport)continue}return r.action==='permit'}return false}
+
+const MISSIONS=[
+{id:'m1',title:'Reception is offline',lvl:'Cabling',who:'Front desk',
+ story:'The receptionist says her PC shows "No network". Someone unplugged it during cleaning. Find the RECEPTION PC by the entrance, take a Cat6 cable and plug it into the access switch ASW2 in the server room.',
+ setup(){NL.disconnect(NL.ifByName(d('RECEPTION'),'eth0'));const f=d('RECEPTION').ifs[0];f.ip=0;f.mask=0;d('RECEPTION').gw=0},
+ goals:[['Cable RECEPTION eth0 to a STAFF port on ASW2 (Fa0/1 to Fa0/12)',()=>{const f=d('RECEPTION').ifs[0];const o=NL.peer(f);return !!o&&o.dev.name==='ASW2'&&/^Fa0\/([1-9]|1[0-2])$/.test(o.name)}],
+  ['RECEPTION gets an address from DHCP (10.0.10.x)',()=>inNet('RECEPTION','10.0.10.')],
+  ['From RECEPTION, ping the gateway 10.0.10.1',()=>F('ping:RECEPTION>10.0.10.1')]],
+ hints:['Press 2 to hold a Cat6 cable. Click the PC tower\'s eth0 port, then click a port on ASW2 (rack A).','Ports Fa0/1 to Fa0/12 on ASW2 are in VLAN 10 (STAFF). Fa0/13 and up are GUEST.','Open the PC (E), go to Terminal and type: ping 10.0.10.1']},
+{id:'m2',title:'Staff gateway is down',lvl:'CLI basics',who:'Staff office',
+ story:'After last night\'s maintenance no staff PC gets an address. The core switch is the staff gateway (interface Vlan10, 10.0.10.1) and also relays DHCP. Bring it back.',
+ setup(){NL.S.devs.find(x=>x.name==='CORE').svis.get(10).admin=false;for(const n of['STAFF-PC1','STAFF-PC2','STAFF-PC3']){const f=d(n).ifs[0];f.ip=0;f.mask=0;d(n).gw=0}},
+ goals:[['Find the problem: run "show ip interface brief" on CORE',()=>F('cmd:CORE:show ip interface brief')],
+  ['Enable interface Vlan10 on CORE (no shutdown)',()=>d('CORE').svis.get(10).admin],
+  ['STAFF-PC1 renews its address (ipconfig /renew) and gets 10.0.10.x',()=>inNet('STAFF-PC1','10.0.10.')],
+  ['STAFF-PC1 opens http://intranet.moosa.local',()=>F('http:STAFF-PC1:intranet.moosa.local')]],
+ hints:['Walk to rack A and press E on CORE to open its console.','Type: enable → configure terminal → interface vlan 10 → no shutdown','On STAFF-PC1 type ipconfig /renew, then open the Browser tab.']},
+{id:'m3',title:'Put the kiosk on the guest VLAN',lvl:'VLANs',who:'Lobby',
+ story:'The lobby kiosk is for visitors and must live in VLAN 20 (GUEST), not with staff. VLAN 20 was deleted from ASW1 by mistake and the kiosk port was moved to VLAN 1.',
+ setup(){const a=d('ASW1');a.vlans.delete(20);for(const f of a.ifs)if(f.sw&&f.sw.mode==='access'&&f.sw.vlan===20)f.sw.vlan=1;const g=d('GUEST-KIOSK').ifs[0];g.ip=0;d('GUEST-KIOSK').gw=0},
+ goals:[['Create VLAN 20 named GUEST on ASW1',()=>d('ASW1').vlans.get(20)==='GUEST'],
+  ['Make the kiosk\'s port (Fa0/13) an access port in VLAN 20',()=>{const f=NL.ifByName(d('ASW1'),'Fa0/13');return f.sw&&f.sw.mode==='access'&&f.sw.vlan===20}],
+  ['GUEST-KIOSK gets a 10.0.20.x address',()=>inNet('GUEST-KIOSK','10.0.20.')],
+  ['GUEST-KIOSK opens http://example.com',()=>F('http:GUEST-KIOSK:example.com')]],
+ hints:['On ASW1: enable, conf t, vlan 20, name GUEST, exit','Then: interface fa0/13, switchport mode access, switchport access vlan 20','"show vlan brief" lists VLANs and their ports. On the kiosk run ipconfig /renew.']},
+{id:'m4',title:'The whole office lost the Internet',lvl:'Routing + NAT',who:'Everyone',
+ story:'The edge router R1 was replaced and its config only has interface addresses. Internal sites work but nothing on the Internet does. R1 needs a default route to the ISP (203.0.113.1) and NAT overload so private 10.x addresses are translated to its public address.',
+ setup(){const r=d('R1');r.routes=r.routes.filter(x=>x.mask!==0);r.nat.over=false;r.nat.list=null;delete r.acls[1];for(const f of r.ifs)f.nat=null},
+ goals:[['Add a default route on R1 to 203.0.113.1',()=>d('R1').routes.some(x=>x.mask===0&&x.net===0&&NL.n2ip(x.via)==='203.0.113.1')],
+  ['Mark Gi0/1 as NAT inside and Gi0/0 as NAT outside',()=>NL.ifByName(d('R1'),'Gi0/1').nat==='inside'&&NL.ifByName(d('R1'),'Gi0/0').nat==='outside'],
+  ['Turn on NAT overload (PAT) on Gi0/0',()=>d('R1').nat.over],
+  ['STAFF-PC1 opens http://example.com',()=>F('http:STAFF-PC1:example.com')]],
+ hints:['On R1: conf t → ip route 0.0.0.0 0.0.0.0 203.0.113.1','interface g0/1 → ip nat inside; interface g0/0 → ip nat outside','access-list 1 permit 10.0.0.0 0.255.255.255 → ip nat inside source list 1 interface g0/0 overload','Watch the Packets log: without NAT the ISP drops packets from 10.x addresses.']},
+{id:'m5',title:'Intranet by name',lvl:'DNS',who:'Staff',
+ story:'Staff can open http://10.0.99.20 but not http://intranet.moosa.local. The DNS server lost its record. Add it back on SRV-DNS.',
+ setup(){d('SRV-DNS').svc.dns.records=d('SRV-DNS').svc.dns.records.filter(r=>r.name!=='intranet.moosa.local')},
+ goals:[['Run nslookup intranet.moosa.local on a staff PC and see it fail',()=>F('nslookup-fail')||F('dns:STAFF-PC2:intranet.moosa.local')||F('dns:STAFF-PC1:intranet.moosa.local')],
+  ['Add an A record intranet.moosa.local → 10.0.99.20 on SRV-DNS',()=>d('SRV-DNS').svc.dns.records.some(r=>r.name==='intranet.moosa.local'&&r.ip==='10.0.99.20')],
+  ['STAFF-PC2 opens http://intranet.moosa.local',()=>F('http:STAFF-PC2:intranet.moosa.local')]],
+ hints:['SRV-DNS is in rack B. Press E and open the Services tab.','Add the record in the DNS table and save.']},
+{id:'m6',title:'Visitor Wi-Fi',lvl:'Wireless',who:'Lounge',
+ story:'The new access point AP1 on the ceiling broadcasts nothing yet. Give it the SSID "Moosa-Guest" with a password, then connect the visitor laptop in the lounge.',
+ setup(){const a=d('AP1');a.wifi.ssid='';a.wifi.pass=''},
+ goals:[['Set an SSID "Moosa-Guest" and a password of 8+ characters on AP1',()=>d('AP1').wifi.ssid==='Moosa-Guest'&&(d('AP1').wifi.pass||'').length>=8],
+  ['LAPTOP joins Moosa-Guest and gets 10.0.20.x',()=>inNet('LAPTOP','10.0.20.','wlan0')],
+  ['LAPTOP opens http://moosa.tv',()=>F('http:LAPTOP:moosa.tv')]],
+ hints:['AP1 is the white disc on the ceiling of the lounge: look up at it and press E.','Open LAPTOP (E) → Wi-Fi tab → pick Moosa-Guest and type the password.']},
+{id:'m7',title:'Lock down the guest network',lvl:'Security (ACL)',who:'IT security',
+ story:'An audit found that guests can reach the servers in VLAN 99. Guests must still browse the Internet. Write an extended ACL on CORE and apply it inbound on interface Vlan20.',
+ setup(){},
+ goals:[['Guests are blocked from 10.0.99.0/24',()=>!probe('CORE','Vlan20','10.0.20.100','10.0.99.20','tcp',80)&&!probe('CORE','Vlan20','10.0.20.100','10.0.99.10','icmp')],
+  ['Guests can still reach the Internet (web and DNS)',()=>probe('CORE','Vlan20','10.0.20.100','93.184.216.34','tcp',80)&&probe('CORE','Vlan20','10.0.20.100','8.8.8.8','udp',53)&&!!d('CORE').svis.get(20).aclIn],
+  ['Guests still get addresses: DHCP to 10.0.99.10 is allowed',()=>probe('CORE','Vlan20','0.0.0.0','255.255.255.255','udp',67)],
+  ['Prove it: GUEST-KIOSK opens http://example.com',()=>F('http:GUEST-KIOSK:example.com')&&!!d('CORE').svis.get(20).aclIn]],
+ hints:['On CORE: access-list 120 deny ip 10.0.20.0 0.0.0.255 10.0.99.0 0.0.0.255','access-list 120 permit ip any any','interface vlan 20 → ip access-group 120 in','DHCP broadcasts come from 0.0.0.0, so the deny line above does not touch them.']},
+{id:'m8',title:'Fiber uplink to the front desk',lvl:'Fiber + trunks',who:'Front desk',
+ story:'ASW2 (front desk switch) is new. Its fiber uplink to CORE is not connected and its uplink port is still an access port. Run fiber from CORE Gi1/0/21 to ASW2 Gi0/2 and make it a trunk.',
+ setup(){NL.disconnect(NL.ifByName(d('ASW2'),'Gi0/2'));const f=NL.ifByName(d('ASW2'),'Gi0/2');f.sw.mode='access';f.sw.vlan=1;d('RECEPTION').ifs[0].ip=0;d('RECEPTION').gw=0},
+ goals:[['Connect a fiber cable CORE Gi1/0/21 ⇄ ASW2 Gi0/2',()=>pairUp('CORE','Gi1/0/21','ASW2','Gi0/2')],
+  ['Set ASW2 Gi0/2 to switchport mode trunk',()=>NL.ifByName(d('ASW2'),'Gi0/2').sw.mode==='trunk'],
+  ['RECEPTION renews and gets 10.0.10.x',()=>inNet('RECEPTION','10.0.10.')],
+  ['PRINTER answers a ping from RECEPTION (10.0.10.50)',()=>F('ping:RECEPTION>10.0.10.50')]],
+ hints:['Press 3 for the fiber cable. Fiber only fits the SFP ports (the cages on the right of the switch).','On ASW2: conf t → interface g0/2 → switchport mode trunk','"show interfaces trunk" and "show cdp neighbors" help you check.']},
+{id:'sandbox',title:'Free play',lvl:'Sandbox',who:'You',story:'The whole office network works. Break it, rebuild it, trace packets, try your own designs.',setup(){},goals:[],hints:['Try: traceroute 8.8.8.8 from a staff PC, then watch the packets in the map view (M).']}
+];
+return{build,MISSIONS,probe}})();
