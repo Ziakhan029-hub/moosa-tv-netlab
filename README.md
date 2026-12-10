@@ -30,3 +30,7 @@ No dependencies. The source is split into `src/` (engine, scenario, CLI, WebGL2 
 It writes `index.html` (this page) and `dist/netlab.html` (the Claude artifact version).
 
 Graphics are a hand-written WebGL2 renderer: shadow maps, HDR bloom, ACES tone mapping and procedural materials. Everything is built in code; there are no 3D model files.
+
+## License
+
+© 2026 Zia Khan (ziak6666@gmail.com). All rights reserved. The code is public to view only; see [LICENSE](LICENSE).

@@ -200,3 +200,5 @@ button.pri{background:var(--g);border-color:var(--g);color:#06210f}button.pri:ho
 #gpin.up{flex-direction:column-reverse}#gpin.up i{border-top:0;border-bottom:9px solid var(--a);margin:0 0 2px}
 #ticket li.cur{color:#fff;font-weight:600}#ticket li.cur::before{border-color:var(--a);box-shadow:0 0 8px rgba(255,176,32,.45)}
 @media (max-width:760px){#guide{top:auto;bottom:calc(max(16px,env(safe-area-inset-bottom,0px)) + 140px)}}
+
+#start .cr{order:99;margin:14px 0 0;font-size:12px;color:var(--mut)}#start .cr a{color:inherit}
