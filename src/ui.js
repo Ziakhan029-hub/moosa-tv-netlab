@@ -4,7 +4,7 @@ const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const N=NL.n2ip,I=NL.ip2n,S=NL.S;
 const store={get(k,d){try{const v=localStorage.getItem('netlab-'+k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem('netlab-'+k,JSON.stringify(v))}catch(e){}}};
-const CFG=Object.assign({quality:'high',speed:'normal',sens:1,invert:false,sound:true},store.get('cfg',{}));
+const CFG=Object.assign({quality:'high',speed:'normal',sens:1,invert:false,sound:true,guide:true},store.get('cfg',{}));
 const prog=store.get('progress',{});
 const SPEEDS={slow:.9,normal:.38,fast:.1};
 const st={tool:'hand',pending:null,hover:null,panel:null,tab:null,mission:null,hintI:0,started:false,locked:false,drag:null,keys:{},yaw:-Math.PI/2,pitch:-.05,pos:[21.5,1.65,7.2],vel:[0,0],bob:0,t:0,lastPick:null,undo:null,mapOpen:false,capOpen:false,aiOpen:false,capFilter:'all',capSel:null,touch:false,introT:0};
@@ -305,7 +305,7 @@ $$('#aiq button').forEach(b=>b.onclick=()=>askAi(b.textContent));
 /* ---------- missions ---------- */
 function renderTicket(){const m=st.mission;if(!m){$('#ticket').hidden=true;return}$('#ticket').hidden=false;const g=m.goals.map(([t,f])=>({t,ok:!!safe(f)}));const n=g.filter(x=>x.ok).length;
  $('#ticket').innerHTML=`<div class="tk-h"><span class="tk-l">${esc(m.lvl)}</span><span class="tk-n">${m.goals.length?n+'/'+m.goals.length:''}</span></div><h3>${esc(m.title)}</h3><p class="tk-s">${esc(m.story)}</p>
- <ol>${g.map(x=>`<li class="${x.ok?'ok':''}">${esc(x.t)}</li>`).join('')}</ol><div class="tk-b"><button id="tkHint">Hint (G)</button><button id="tkAi">Ask mentor (H)</button><button id="tkAll">Missions</button></div><p class="tk-hint" id="tkHintT" ${st.hintShown?'':'hidden'}>${esc(m.hints[Math.max(0,st.hintI-1)]||'')}</p>`;
+ <ol>${g.map((x,i)=>`<li class="${x.ok?'ok':i===g.findIndex(y=>!y.ok)?'cur':''}">${esc(x.t)}</li>`).join('')}</ol><div class="tk-b"><button id="tkHint">Hint (G)</button><button id="tkAi">Ask mentor (H)</button><button id="tkAll">Missions</button></div><p class="tk-hint" id="tkHintT" ${st.hintShown?'':'hidden'}>${esc(m.hints[Math.max(0,st.hintI-1)]||'')}</p>`;
  $('#tkHint').onclick=showHint;$('#tkAi').onclick=()=>toggleAi(true);$('#tkAll').onclick=openMissions;$('#ticket').classList.toggle('min',!!st.tkMin);
  if(m.goals.length&&n===m.goals.length&&!st.done){st.done=true;prog[m.id]=true;store.set('progress',prog);sfx('done');$('#win').hidden=false;
   const next=SC.MISSIONS[SC.MISSIONS.indexOf(m)+1];$('#win').innerHTML=`<div class="wcard"><div class="badge">✓</div><h2>Ticket closed</h2><p>${esc(m.title)}: every check passed.</p><div class="row">${next?`<button class="pri" id="wNext">Next: ${esc(next.title)}</button>`:''}<button id="wStay">Keep exploring</button></div></div>`;
@@ -355,13 +355,32 @@ function openSettings(){if(document.pointerLockElement)document.exitPointerLock(
  <label>Graphics<select id="s_q"><option value="high">High (shadows, bloom, MSAA)</option><option value="medium">Medium</option><option value="low">Low (fast on older laptops)</option></select></label>
  <label>Packet speed<select id="s_sp"><option value="slow">Slow motion</option><option value="normal">Normal</option><option value="fast">Fast</option></select></label>
  <label>Mouse sensitivity<input type="range" id="s_se" min=".3" max="2.5" step=".1" value="${CFG.sens}"></label><label class="tl"><span class="tog"><input type="checkbox" id="s_in" ${CFG.invert?'checked':''}><span></span></span>Invert mouse Y</label>
- <label class="tl"><span class="tog"><input type="checkbox" id="s_so" ${CFG.sound?'checked':''}><span></span></span>Sound</label></div>
+ <label class="tl"><span class="tog"><input type="checkbox" id="s_so" ${CFG.sound?'checked':''}><span></span></span>Sound</label><label class="tl"><span class="tog"><input type="checkbox" id="s_gd" ${CFG.guide?'checked':''}><span></span></span>Guide arrow to the next step</label></div>
  <p class="note">Controls: WASD walk · Shift run · mouse look · click use tool · E open device · 1 hand · 2 Cat6 · 3 fiber · 4 tester · Q drop cable · Z undo unplug · M map · P packets · H mentor · G hint · Esc close</p></div>`;
  $('#s_q').value=CFG.quality;$('#s_sp').value=CFG.speed;$('#sclose').onclick=()=>el.hidden=true;
- const sv=()=>{CFG.quality=$('#s_q').value;CFG.speed=$('#s_sp').value;CFG.sens=+$('#s_se').value;CFG.invert=$('#s_in').checked;CFG.sound=$('#s_so').checked;store.set('cfg',CFG);GFX.quality(qualityOf(CFG.quality));S.hop=SPEEDS[CFG.speed];if(!CFG.sound&&humG)humG.gain.value=0;$$('#spd button').forEach(x=>x.classList.toggle('on',x.dataset.s===CFG.speed))};
+ const sv=()=>{CFG.quality=$('#s_q').value;CFG.speed=$('#s_sp').value;CFG.sens=+$('#s_se').value;CFG.invert=$('#s_in').checked;CFG.sound=$('#s_so').checked;CFG.guide=$('#s_gd').checked;store.set('cfg',CFG);GFX.quality(qualityOf(CFG.quality));S.hop=SPEEDS[CFG.speed];if(!CFG.sound&&humG)humG.gain.value=0;$$('#spd button').forEach(x=>x.classList.toggle('on',x.dataset.s===CFG.speed))};
  $$('#settings select,#settings input').forEach(i=>i.onchange=sv)}
 $('#bMis').onclick=openMissions;$('#bMap').onclick=()=>toggleMap();$('#bCap').onclick=()=>toggleCap();$('#bAi').onclick=()=>toggleAi();$('#bSet').onclick=openSettings;$('#mapx').onclick=()=>toggleMap(false);$('#capx').onclick=()=>toggleCap(false);$('#aix').onclick=()=>toggleAi(false);
 $('#tkMin').onclick=()=>{st.tkMin=!st.tkMin;$('#ticket').classList.toggle('min',st.tkMin)};
+
+/* ---------- guide arrow ---------- */
+// Server room is x<9, z<10 behind glass; walk through one of its two doors.
+const DOORS=[{i:[8.2,5.7],o:[9.8,5.7]},{i:[7.3,9.2],o:[7.3,10.8]}];
+const inRoom=(x,z)=>x<9&&z<10;let gKey='';
+function guideTarget(){const m=st.mission;if(!m||!CFG.guide||st.done||!m.go||!m.go.length)return null;const i=m.goals.findIndex(g=>!safe(g[1]));if(i<0)return null;
+ let t=m.go[i];if(typeof t==='function')t=t({carry:st.pending?st.pending.ifc.dev.name:null});const DV=WORLD.DV();for(const k in DV)if(DV[k].dev.name===t)return{R:DV[k],i,n:m.goals.length,name:t};return null}
+function guide(){const g=guideTarget(),G=$('#guide'),P=$('#gpin');
+ if(!g||st.panel||st.mapOpen||!$('#missions').hidden||!$('#settings').hidden||!$('#win').hidden){G.hidden=true;P.hidden=true;gKey='';return}
+ const c=g.R.c,p=st.pos;let w=[c[0],c[2]],door=false;const pin=inRoom(p[0],p[2]);
+ if(pin!==inRoom(c[0],c[2])){const a=pin?'i':'o',b=pin?'o':'i';const D=DOORS.map(d=>({d,k:Math.hypot(p[0]-d[a][0],p[2]-d[a][1])+Math.hypot(c[0]-d[b][0],c[2]-d[b][1])})).sort((x,y)=>x.k-y.k)[0].d;
+  w=Math.hypot(p[0]-D[a][0],p[2]-D[a][1])<1.1?D[b]:D[a];door=true}
+ const dx=w[0]-p[0],dz=w[1]-p[2],ang=Math.atan2(dx*Math.cos(st.yaw)+dz*Math.sin(st.yaw),dx*Math.sin(st.yaw)-dz*Math.cos(st.yaw));
+ const dist=Math.hypot(c[0]-p[0],c[2]-p[2]),here=st.hover&&st.hover.dev===g.R.dev,cable=st.tool==='cu'||st.tool==='fiber';
+ const sub=here?(cable?'Click a port to plug in':'Press E to open it'):door?'Go through the glass door':dist<2.2?'Look at it':Math.round(dist)+' m';
+ const key=g.i+'|'+g.name+'|'+sub;if(key!==gKey){gKey=key;$('#gStep').textContent=`Step ${g.i+1} of ${g.n}`;$('#gName').textContent=g.name;$('#gSub').textContent=sub}
+ G.hidden=false;G.classList.toggle('on',Math.abs(ang)<.3||here);G.querySelector('svg').style.transform=`rotate(${ang}rad)`;
+ const b=g.R.box,ceil=b[1][1]>2.6,y=(ceil?b[0][1]-.28:b[1][1]+.32)+Math.sin(st.t*3.2)*.05;const s=GFX.project(cam,[c[0],y,c[2]]);
+ if(s&&!here&&s[0]>8&&s[1]>8&&s[0]<cv.clientWidth-8&&s[1]<cv.clientHeight-8){P.hidden=false;P.style.transform=`translate(${s[0].toFixed(1)}px,${s[1].toFixed(1)}px) translate(-50%,${ceil?'0':'-100%'})`;P.classList.toggle('up',ceil);if($('#gpinL').textContent!==g.name)$('#gpinL').textContent=g.name}else P.hidden=true}
 
 /* ---------- loop ---------- */
 SC.build();settle(6);WORLD.build();drawBoard();buildStart();
@@ -375,7 +394,7 @@ function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;st.t+=dt;
  if(glOk){const f=[Math.cos(cam.pitch)*Math.sin(cam.yaw),Math.sin(cam.pitch),-Math.cos(cam.pitch)*Math.cos(cam.yaw)];
   hovT-=dt;if(st.started&&hovT<=0){hovT=.05;st.hover=anyOverlay()?null:WORLD.pick(cam.pos,f);if(st.hover&&st.hover.dev)st.lastDev=st.hover.dev}
   cam.fwd=f;WORLD.held(cam,st.started?st.tool:'',st.pending);GFX.frame(cam,WORLD.glows(st.t,S.now),st.t)}
- if(st.started)hud();
+ if(st.started){hud();guide()}
  scrT-=dt;if(scrT<=0){scrT=.8;drawScreens()}if(boardT>0){boardT-=dt;if(boardT<=0)drawBoard()}
  if(checkT>0){checkT-=dt;if(checkT<=0){checkT=0;renderTicket()}}
  if(Math.floor(st.t*2)!==Math.floor((st.t-dt)*2)&&st.started)renderTicket();

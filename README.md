@@ -17,6 +17,8 @@ A first-person 3D network simulator. Walk into an office and its server room, pl
 
 `W A S D` walk · mouse look · click use · `E` open a device · `1–4` tools (hand, Cat6, fiber, tester) · `M` map · `P` packets · `H` mentor · `Esc` close
 
+An amber arrow at the top of the screen and a pin over the device show where the next step of the ticket happens. Turn it off in Settings.
+
 ## Build
 
 No dependencies. The source is split into `src/` (engine, scenario, CLI, WebGL2 renderer, world, UI). Run:

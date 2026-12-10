@@ -122,4 +122,10 @@ const MISSIONS=[
  hints:['Press 3 for the fiber cable. Fiber only fits the SFP ports (the cages on the right of the switch).','On ASW2: conf t → interface g0/2 → switchport mode trunk','"show interfaces trunk" and "show cdp neighbors" help you check.']},
 {id:'sandbox',title:'Free play',lvl:'Sandbox',who:'You',story:'The whole office network works. Break it, rebuild it, trace packets, try your own designs.',setup(){},goals:[],hints:['Try: traceroute 8.8.8.8 from a staff PC, then watch the packets in the map view (M).']}
 ];
+// Guide arrow: which device each goal happens at. A function gets {carry:'DEVICE the held cable starts at'}.
+const GO={m1:[c=>c.carry==='RECEPTION'?'ASW2':'RECEPTION','RECEPTION','RECEPTION'],
+ m2:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m3:['ASW1','ASW1','GUEST-KIOSK','GUEST-KIOSK'],m4:['R1','R1','R1','STAFF-PC1'],
+ m5:['STAFF-PC2','SRV-DNS','STAFF-PC2'],m6:['AP1','LAPTOP','LAPTOP'],m7:['CORE','CORE','CORE','GUEST-KIOSK'],
+ m8:[c=>c.carry==='CORE'?'ASW2':'CORE','ASW2','RECEPTION','RECEPTION']};
+for(const m of MISSIONS)m.go=GO[m.id]||[];
 return{build,MISSIONS,probe}})();
