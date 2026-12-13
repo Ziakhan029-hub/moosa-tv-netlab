@@ -4,10 +4,10 @@ const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const N=NL.n2ip,I=NL.ip2n,S=NL.S;
 const store={get(k,d){try{const v=localStorage.getItem('netlab-'+k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem('netlab-'+k,JSON.stringify(v))}catch(e){}}};
-const CFG=Object.assign({quality:'high',speed:'normal',sens:1,invert:false,sound:true,guide:true},store.get('cfg',{}));
+const CFG=Object.assign({lang:'en',quality:'high',speed:'normal',sens:1,invert:false,sound:true,guide:true},store.get('cfg',{}));
 const prog=store.get('progress',{});
 const XP=Object.assign({total:0,hints:{},paid:{}},store.get('xp',{}));
-const RANKS=[[0,'Intern'],[150,'Junior Technician'],[350,'Network Technician'],[600,'Network Engineer'],[850,'Senior Engineer'],[1050,'Network Architect']];
+const RANKS=[[0,'Intern'],[200,'Help Desk Technician'],[600,'Network Technician'],[1100,'Network Engineer'],[1600,'Senior Network Engineer'],[2000,'Network Security Engineer'],[2300,'SOC Analyst'],[2600,'Penetration Tester']];
 const rankOf=x=>{let r=RANKS[0],nx=null;for(let i=0;i<RANKS.length;i++)if(x>=RANKS[i][0]){r=RANKS[i];nx=RANKS[i+1]||null}return{name:r[1],next:nx}};
 const hintCost=i=>10*(i+1),BASE_XP=100;
 const spentOn=id=>{let n=0;for(let i=0;i<(XP.hints[id]||0);i++)n+=hintCost(i);return n};
@@ -79,7 +79,7 @@ window.addEventListener('keydown',e=>{if(typing()){if(e.key==='Escape')document.
  if(k==='o'){toggleSoc();return}if(k==='m'){toggleMap();return}if(k==='p'){toggleCap();return}if(k==='h'){toggleAi();return}
  if(k==='b'){toggleBag();return}
  if(st.panel||st.mapOpen)return;
- st.keys[k]=true;if(/^[1-9]$/.test(k)&&TOOLS[+k-1])setTool(TOOLS[+k-1][0]);if(k==='e'&&st.hover)openPanel(st.hover.dev);if(k==='q'){st.pending=null;toast('Cable dropped.')}
+ st.keys[k]=true;if(/^[1-9]$/.test(k)&&TOOLS[+k-1])setTool(TOOLS[+k-1][0]);if(k==='e'){if(st.hover)openPanel(st.hover.dev);else if(st.npc)talk(st.npc)}if(k==='q'){st.pending=null;toast('Cable dropped.')}
  if(k==='z'&&st.undo){const u=st.undo;st.undo=null;const er=NL.connect(u.a,u.b,u.kind);if(!er){toast('Cable put back.');sfx('plug')}}
  if(k==='g'){const nx=st.mission&&st.mission.hints;if(nx)showHint()}
  if([' ','arrowup','arrowdown','arrowleft','arrowright'].includes(k))e.preventDefault()});
@@ -381,7 +381,7 @@ let aiBusy=null;
 async function askAi(q){if(!q.trim())return;chat.push({role:'user',content:q});paintChat();
  if(!sample){chat.push({role:'assistant',content:offlineAnswer()});paintChat();return}
  if(aiBusy)aiBusy.abort();aiBusy=new AbortController();const msg={role:'assistant',content:'Thinking…'};chat.push(msg);paintChat();
- const sys=`You are the friendly network mentor inside "NetLab", a 3D first-person network simulator for students. The student walks around an office, plugs cables and types Cisco-IOS-style and Windows commands. Use the live state below. Be concise (under 140 words), practical and encouraging. Prefer giving the next step and why; give the full command list only if they ask or are stuck after hints. Put commands in backticks. Reply in the same language the student uses (English, Urdu or Roman Urdu).\n\nLIVE STATE\n${context()}`;
+ const sys=`You are the friendly network mentor inside "NetLab", a 3D first-person network simulator for students. The student walks around an office, plugs cables and types Cisco-IOS-style and Windows commands. Use the live state below. Be concise (under 140 words), practical and encouraging. Prefer giving the next step and why; give the full command list only if they ask or are stuck after hints. Put commands in backticks. Reply in the same language the student uses (English, Urdu, Roman Urdu or Arabic)${CFG.lang!=='en'?`; the student chose ${LANGS[CFG.lang].name} for the interface, so default to it`:''}.\n\nLIVE STATE\n${context()}`;
  const turns=[{role:'user',content:sys+'\n\nSTUDENT: '+chat.filter(m=>m!==msg).slice(-1)[0].content}];
  const hist=chat.filter(m=>m!==msg).slice(-7,-1);const input=hist.length?[{role:'user',content:sys+'\n\n(Conversation so far follows.)'},{role:'assistant',content:'Understood.'},...hist.map(m=>({role:m.role,content:m.content})),{role:'user',content:q}]:turns;
  try{const r=await sample(fixTurns(input),{signal:aiBusy.signal,cache:false,onText:({text})=>{msg.content=text;paintChat()}});msg.content=r.text}catch(e){msg.content=e&&e.code==='not_granted'?'The mentor needs your permission to use Claude. Here is what the automatic checks found:\n\n'+offlineAnswer():e&&e.code==='rate_limited'?'Too many questions at once. Try again in a moment.':'The mentor could not answer right now. '+offlineAnswer()}paintChat()}
@@ -391,17 +391,90 @@ $('#aif').onsubmit=e=>{e.preventDefault();const q=$('#aiin').value;$('#aiin').va
 $$('#aiq button').forEach(b=>b.onclick=()=>askAi(b.textContent));
 
 /* ---------- missions ---------- */
-function renderTicket(){const m=st.mission;if(!m){$('#ticket').hidden=true;return}$('#ticket').hidden=false;const g=m.goals.map(([t,f])=>({t,ok:!!safe(f)}));const n=g.filter(x=>x.ok).length;
- $('#ticket').innerHTML=`<div class="tk-h"><span class="tk-l">${esc(m.lvl)}</span><span class="tk-n">${m.goals.length?`<span class="tk-xp" title="XP for closing this ticket">${prog[m.id]?'Solved':rewardOf(m)+' XP'}</span>`+n+'/'+m.goals.length:''}</span></div><h3>${esc(m.title)}</h3><p class="tk-s">${esc(m.story)}</p>
- <ol>${g.map((x,i)=>`<li class="${x.ok?'ok':i===g.findIndex(y=>!y.ok)?'cur':''}">${esc(x.t)}</li>`).join('')}</ol><div class="tk-b"><button id="tkHint" ${st.hintI>=m.hints.length?'disabled':''}>${st.hintI>=m.hints.length?'All hints shown':`Hint ${st.hintI+1} of ${m.hints.length}${m.goals.length&&!prog[m.id]?` · −${hintCost(st.hintI)} XP`:''} (G)`}</button><button id="tkAi">Ask mentor (H)</button><button id="tkAll">Missions</button></div><div class="tk-hint" id="tkHintT" ${st.hintI?'':'hidden'}>${m.hints.slice(0,st.hintI).map((h,i)=>`<p><b>Hint ${i+1}</b>${esc(h)}</p>`).join('')}</div>`;
- $('#tkHint').onclick=showHint;$('#tkAi').onclick=()=>toggleAi(true);$('#tkAll').onclick=openMissions;$('#ticket').classList.toggle('min',!!st.tkMin);
+function renderTicket(){const m=st.mission;if(!m){$('#ticket').hidden=true;return}$('#ticket').hidden=false;const X=trOf(m);const g=m.goals.map(([t,f],i)=>({t:X?X.goals[i]:t,ok:!!safe(f)}));const n=g.filter(x=>x.ok).length;
+ $('#ticket').innerHTML=`<div class="tk-h"><span class="tk-l">${esc(X?X.lvl:m.lvl)}</span><span class="tk-n">${m.goals.length?`<span class="tk-xp" title="XP for closing this ticket">${prog[m.id]?'Solved':rewardOf(m)+' XP'}</span>`+n+'/'+m.goals.length:''}</span></div><h3>${esc(X?X.title:m.title)}</h3>${CFG.lang!=='en'&&!X?`<p class="tk-tr">${st.trBusy===m.id?T('Translating this ticket…'):sample?'':T('Ticket text is in English here (translation needs the Claude version).')}</p>`:''}<p class="tk-s">${esc(X?X.story:m.story)}</p>
+ <ol>${g.map((x,i)=>`<li class="${x.ok?'ok':i===g.findIndex(y=>!y.ok)?'cur':''}">${esc(x.t)}</li>`).join('')}</ol><div class="tk-b"><button id="tkHint" ${st.hintI>=m.hints.length?'disabled':''}>${st.hintI>=m.hints.length?'All hints shown':`Hint ${st.hintI+1} of ${m.hints.length}${m.goals.length&&!prog[m.id]?` · −${hintCost(st.hintI)} XP`:''} (G)`}</button><button id="tkAi">Ask mentor (H)</button><button id="tkAll">Missions</button></div><div class="tk-hint" id="tkHintT" ${st.hintI?'':'hidden'}>${(X?X.hints:m.hints).slice(0,st.hintI).map((h,i)=>`<p><b>${T('Hint')} ${i+1}</b>${esc(h)}</p>`).join('')}</div>`;
+ $('#tkHint').onclick=showHint;$('#tkAi').onclick=()=>toggleAi(true);$('#tkAll').onclick=openMissions;$('#ticket').classList.toggle('min',!!st.tkMin);$('#ticket').dir=X&&LANGS[CFG.lang].rtl?'rtl':'ltr';if(CFG.lang!=='en'&&!X)translateMission(m);
  if(m.goals.length&&n===m.goals.length&&!st.done){st.done=true;const first=!XP.paid[m.id],gain=first?rewardOf(m):0,r0=rankOf(XP.total).name;if(first){XP.total+=gain;XP.paid[m.id]=gain;store.set('xp',XP);xpBadge()}const r1=rankOf(XP.total).name;prog[m.id]=true;store.set('progress',prog);sfx('done');$('#win').hidden=false;
   const next=SC.MISSIONS[SC.MISSIONS.indexOf(m)+1];$('#win').innerHTML=`<div class="wcard"><div class="badge">✓</div><h2>Ticket closed</h2><p>${esc(m.title)}: every check passed.</p><div class="wxp">${first?`<b>+${gain} XP</b>${spentOn(m.id)?`<span>${BASE_XP} minus ${spentOn(m.id)} for hints</span>`:'<span>No hints used</span>'}`:'<span>Already solved: no new XP</span>'}${r1!==r0?`<em>Promoted: ${esc(r1)}</em>`:''}</div><div class="row">${next?`<button class="pri" id="wNext">Next: ${esc(next.title)}</button>`:''}<button id="wStay">Keep exploring</button></div></div>`;
   if(document.pointerLockElement)document.exitPointerLock();const nb=$('#wNext');if(nb)nb.onclick=()=>{$('#win').hidden=true;loadMission(next.id)};$('#wStay').onclick=()=>{$('#win').hidden=true}}}
 function showHint(){const m=st.mission;if(!m||!m.hints.length||st.hintI>=m.hints.length)return;st.hintI++;XP.hints[m.id]=Math.max(XP.hints[m.id]||0,st.hintI);store.set('xp',XP);st.hintShown=true;st.tkMin=false;renderTicket()}
+const CAREER=[
+ {job:'Help Desk Technician',ids:['m1','m2','m5','m6'],skills:['Cabling and link lights','IOS CLI basics','DNS troubleshooting','Wi-Fi setup']},
+ {job:'Network Technician',ids:['m3','m8','m11','m9','m10'],skills:['VLANs and access ports','Fiber and 802.1Q trunks','Straight vs crossover','Port security','SSH management']},
+ {job:'Network Engineer',ids:['m4','m12','m13','m14','m15','m18'],skills:['Static routing and PAT','OSPF single area','Router-on-a-stick','Spanning tree','EtherChannel (LACP)','HSRP first-hop redundancy']},
+ {job:'Senior Network Engineer',ids:['m7','m16','m17','m19','m20'],skills:['Standard and extended ACLs','Named ACLs and VTY access','Static NAT and port forwarding','IPv6 addressing and SLAAC','IPv6 static routing']},
+ {job:'Network Security Engineer',ids:['m21','m22','m23','m24'],skills:['DHCP snooping','Dynamic ARP Inspection','Syslog and NTP','SNMP hardening']},
+ {job:'SOC Analyst',ids:['m25','m26'],skills:['Threat map triage','Firewall rule order','Log hunting','Incident containment']},
+ {job:'Penetration Tester',ids:['m27','m28'],skills:['SQL injection testing','Cross-site scripting testing','Secure code fixes','Retesting a fix']}];
+const UNLOCK=.6;
+function careerState(){let open=true;return CAREER.map((c,i)=>{const done=c.ids.filter(id=>prog[id]).length;const st2={...c,i,done,total:c.ids.length,open,complete:done===c.ids.length};open=open&&done/c.ids.length>=UNLOCK;return st2})}
+function careerHtml(){const C=careerState();const cur=C.filter(c=>c.open).pop();const solved=SC.MISSIONS.filter(m=>m.id!=='sandbox'&&prog[m.id]).length,total=SC.MISSIONS.length-1;
+ const card=(id)=>{const m=SC.MISSIONS.find(x=>x.id===id);const i=SC.MISSIONS.indexOf(m);return `<button class="mcard ${prog[id]?'done':''} ${st.mission===m?'cur':''}" data-id="${id}"><span class="mn">${i+1}</span><span class="ml">${esc(m.lvl)}</span><b>${esc(m.title)}</b>${prog[id]?'<span class="mdone">Solved</span>':''}</button>`};
+ return `<div class="crec"><div><span class="mut">Current job</span><b>${esc(cur.job)}</b></div><div><span class="mut">Tickets solved</span><b>${solved} / ${total}</b></div><div><span class="mut">Experience</span><b>${XP.total} XP</b></div><button class="sm" id="cskills">Copy skills summary</button></div>`+
+ C.map(c=>`<section class="chap ${c.open?'':'locked'} ${c.complete?'complete':''}"><header><span class="cn">${c.i+1}</span><div><h3>${esc(c.job)}</h3><div class="cbar"><i style="width:${Math.round(100*c.done/c.total)}%"></i></div></div><span class="cp">${c.complete?'Promoted ✓':c.done+' / '+c.total}</span></header>
+  <div class="skills">${c.skills.map(k=>`<span>${esc(k)}</span>`).join('')}</div>
+  ${c.open?`<div class="mgrid">${c.ids.map(card).join('')}</div>`:(()=>{const b=C.find(x=>x.i<c.i&&x.done/x.total<UNLOCK);return `<p class="mut lockmsg">🔒 Solve ${Math.ceil(b.total*UNLOCK)-b.done} more ticket(s) as ${esc(b.job)} to unlock this job.</p>`})()}</section>`).join('')}
+function skillsSummary(){const C=careerState();return `Hands-on network lab record (NetLab)\nTickets solved: ${SC.MISSIONS.filter(m=>m.id!=='sandbox'&&prog[m.id]).length}/${SC.MISSIONS.length-1} · ${XP.total} XP · Rank: ${rankOf(XP.total).name}\n`+C.map(c=>`\n${c.job} (${c.done}/${c.total})\n`+c.ids.map(id=>{const m=SC.MISSIONS.find(x=>x.id===id);return `  [${prog[id]?'x':' '}] ${m.lvl}: ${m.title}`}).join('\n')).join('\n')}
+const PEOPLE={sara:{name:'Sara',role:'Front desk',who:['Front desk','Lobby','Lounge'],idle:['The visitors keep asking for the Wi-Fi password. I just point at the sign.','If the reception PC goes quiet again, I will call you first.','The printer by the lobby is the one everybody fights over.']},
+ ayesha:{name:'Ayesha',role:'Teacher, staff office',who:['Staff office','Staff','Everyone'],idle:['I teach Grade 10 physics. I only notice the network when it is broken.','Is it normal that my PC has two addresses now? One of them is very long.','Thank you for the help last time. The exam portal loaded first try.']},
+ nadia:{name:'Mrs. Nadia',role:'Principal',who:['Principal','Auditor'],idle:['Parents judge the school by the website. Keep it up, please.','Anything that touches student data goes through me first.','I sign the permission letters. Test only what the letter says.']},
+ imran:{name:'Imran',role:'IT manager',who:['IT manager','Network team','IT team','IT security','Security team','You'],idle:['Always save the config: copy running-config startup-config. Ask me how I learned that.','A switch with no password on the console is a switch someone else owns.','When in doubt, show ip interface brief. Then look again.','Write the change down before you make it. Future you will thank you.']}};
+function npcNear(){const N=WORLD.NPCS(),p=st.pos;let best=null;for(const o of N){const P=PEOPLE[o.id];if(!P)continue;const dx=o.head[0]-p[0],dz=o.head[2]-p[2],d=Math.hypot(dx,dz);if(d>2.4)continue;
+ const a=Math.abs(Math.atan2(dx*Math.cos(st.yaw)+dz*Math.sin(st.yaw),dx*Math.sin(st.yaw)-dz*Math.cos(st.yaw)));if(a>.55)continue;if(!best||d<best.d)best={o,P,d}}return best}
+function npcLine(P){const m=st.mission;if(m&&P.who.includes(m.who)){if(st.done)return `That fixed it. ${['Thank you!','You are quick.','I will tell the principal.'][Math.floor(Math.random()*3)]}`;
+  const g=m.goals.findIndex(x=>!safe(x[1]));const first=m.story.split(/(?<=[.!?])\s/)[0];return g<=0?'About your ticket: '+first:`Still waiting on this one: ${m.goals[g][0].replace(/^./,c=>c.toLowerCase())}.`}
+ P.k=((P.k||0)+1)%P.idle.length;return P.idle[P.k]}
+function talk(n){const el=$('#npcSay');el.dir=LANGS[CFG.lang].rtl?'rtl':'ltr';el.innerHTML=`<b>${esc(n.P.name)}</b><span>${esc(T(n.P.role))}</span><p>${esc(T(npcLine(n.P)))}</p>`;el.hidden=false;clearTimeout(talk.t);talk.t=setTimeout(()=>el.hidden=true,6500)}
+function npcHud(){const n=(!st.hover||!st.hover.dev)&&!anyOverlay()?npcNear():null;st.npc=n;const h=$('#npcHint');if(n){const t=`E  Talk to ${n.P.name}`;if(h.textContent!==t)h.textContent=t;h.hidden=false}else h.hidden=true}
+/* ---------- languages ---------- */
+const LANGS={en:{label:'English',name:'English'},ur:{label:'اردو (Urdu)',name:'Urdu',rtl:true},ar:{label:'العربية (Arabic)',name:'Arabic',rtl:true}};
+const DICT={
+ 'Tickets':['ٹکٹ','التذاكر'],'Map':['نقشہ','الخريطة'],'Packets':['پیکٹ','الحزم'],'SOC':['SOC','SOC'],'Mentor':['استاد','المرشد'],'Open':['کھولیں','فتح'],'Use':['استعمال','استخدام'],
+ 'Hand':['ہاتھ','اليد'],'Straight':['سیدھی','مستقيم'],'Crossover':['کراس اوور','متقاطع'],'Fiber':['فائبر','ألياف'],'Console':['کنسول','الكونسول'],'Tester':['ٹیسٹر','الفاحص'],'Bag':['بیگ','الحقيبة'],
+ 'Missions':['مشن','المهام'],'Ask mentor (H)':['استاد سے پوچھیں (H)','اسأل المرشد (H)'],'Solved':['حل شدہ','تم الحل'],'All hints shown':['تمام اشارے دکھا دیے','عُرضت كل التلميحات'],'Hint':['اشارہ','تلميح'],
+ 'Ticket closed':['ٹکٹ بند ہو گیا','أُغلقت التذكرة'],'Keep exploring':['گھومتے رہیں','تابع الاستكشاف'],'No hints used':['کوئی اشارہ استعمال نہیں ہوا','لم تُستخدم أي تلميحات'],
+ 'Career':['کیریئر','المسار المهني'],'All tickets':['تمام ٹکٹ','كل التذاكر'],'Current job':['موجودہ عہدہ','الوظيفة الحالية'],'Tickets solved':['حل شدہ ٹکٹ','التذاكر المحلولة'],'Experience':['تجربہ','الخبرة'],'Copy skills summary':['مہارتوں کا خلاصہ کاپی کریں','انسخ ملخص المهارات'],'Promoted ✓':['ترقی مل گئی ✓','تمت الترقية ✓'],
+ 'Intern':['انٹرن','متدرب'],'Help Desk Technician':['ہیلپ ڈیسک ٹیکنیشن','فني مكتب الدعم'],'Network Technician':['نیٹ ورک ٹیکنیشن','فني شبكات'],'Network Engineer':['نیٹ ورک انجینئر','مهندس شبكات'],'Senior Network Engineer':['سینئر نیٹ ورک انجینئر','مهندس شبكات أول'],'Network Security Engineer':['نیٹ ورک سیکیورٹی انجینئر','مهندس أمن الشبكات'],'SOC Analyst':['SOC تجزیہ کار','محلل SOC'],'Penetration Tester':['پینیٹریشن ٹیسٹر','مختبر الاختراق'],
+ 'Settings':['ترتیبات','الإعدادات'],'Language':['زبان','اللغة'],'Graphics':['گرافکس','الرسومات'],'Packet speed':['پیکٹ کی رفتار','سرعة الحزم'],'Mouse sensitivity':['ماؤس کی حساسیت','حساسية الفأرة'],'Invert mouse Y':['ماؤس Y الٹ دیں','عكس محور Y للفأرة'],'Sound':['آواز','الصوت'],'Guide arrow to the next step':['اگلے قدم کی طرف تیر','سهم يرشدك إلى الخطوة التالية'],
+ 'Slow motion':['آہستہ','حركة بطيئة'],'Normal':['عام','عادي'],'Fast':['تیز','سريع'],'Slow':['آہستہ','بطيء'],'Clear':['صاف کریں','مسح'],'All':['سب','الكل'],'Drops':['رد شدہ','المحذوفة'],
+ 'Start your first shift':['اپنی پہلی شفٹ شروع کریں','ابدأ نوبتك الأولى'],'Logical map':['منطقی نقشہ','الخريطة المنطقية'],'Packet capture':['پیکٹ کیپچر','التقاط الحزم'],'Network mentor':['نیٹ ورک استاد','مرشد الشبكات'],'Ask':['پوچھیں','اسأل'],
+ 'Security Operations Center':['سیکیورٹی آپریشنز سینٹر','مركز العمليات الأمنية'],'Top sources':['سب سے زیادہ ذرائع','أكثر المصادر'],'Report an incident':['واقعے کی رپورٹ','الإبلاغ عن حادث'],'Report':['رپورٹ','إبلاغ'],
+ 'Press E to open it':['کھولنے کے لیے E دبائیں','اضغط E لفتحه'],'Look at it':['اس کی طرف دیکھیں','انظر إليه'],'Go through the glass door':['شیشے کے دروازے سے گزریں','اعبر الباب الزجاجي'],'Click a port to plug in':['لگانے کے لیے پورٹ پر کلک کریں','انقر منفذاً للتوصيل'],
+ 'Front desk':['استقبالیہ','الاستقبال'],'Teacher, staff office':['استاد، اسٹاف آفس','معلمة، مكتب الموظفين'],'Principal':['پرنسپل','المديرة'],'IT manager':['آئی ٹی مینیجر','مدير تقنية المعلومات'],
+ 'Translating this ticket…':['اس ٹکٹ کا ترجمہ ہو رہا ہے…','جارٍ ترجمة هذه التذكرة…'],'Ticket text is in English here (translation needs the Claude version).':['یہاں ٹکٹ انگریزی میں ہے (ترجمے کے لیے Claude والا ورژن چاہیے)۔','نص التذكرة هنا بالإنجليزية (الترجمة تحتاج نسخة Claude).'],
+ 'The visitors keep asking for the Wi-Fi password. I just point at the sign.':['مہمان بار بار وائی فائی کا پاس ورڈ پوچھتے ہیں۔ میں بس بورڈ کی طرف اشارہ کر دیتی ہوں۔','الزوار يسألون دائماً عن كلمة مرور الواي فاي. أكتفي بالإشارة إلى اللافتة.'],
+ 'If the reception PC goes quiet again, I will call you first.':['اگر استقبالیہ کا کمپیوٹر پھر بند ہوا تو سب سے پہلے آپ کو بلاؤں گی۔','إذا توقف حاسوب الاستقبال مرة أخرى فسأتصل بك أولاً.'],
+ 'The printer by the lobby is the one everybody fights over.':['لابی والے پرنٹر پر سب جھگڑتے ہیں۔','الطابعة قرب الردهة هي التي يتشاجر عليها الجميع.'],
+ 'I teach Grade 10 physics. I only notice the network when it is broken.':['میں دسویں جماعت کو فزکس پڑھاتی ہوں۔ نیٹ ورک کا پتا تب ہی چلتا ہے جب وہ خراب ہو۔','أدرّس الفيزياء للصف العاشر. لا ألاحظ الشبكة إلا عندما تتعطل.'],
+ 'Is it normal that my PC has two addresses now? One of them is very long.':['کیا یہ ٹھیک ہے کہ میرے کمپیوٹر کے اب دو ایڈریس ہیں؟ ایک بہت لمبا ہے۔','هل من الطبيعي أن يكون لحاسوبي عنوانان الآن؟ أحدهما طويل جداً.'],
+ 'Thank you for the help last time. The exam portal loaded first try.':['پچھلی بار مدد کا شکریہ۔ امتحان کا پورٹل پہلی بار میں کھل گیا۔','شكراً على مساعدتك المرة الماضية. بوابة الامتحانات فُتحت من أول مرة.'],
+ 'Parents judge the school by the website. Keep it up, please.':['والدین اسکول کو ویب سائٹ سے پرکھتے ہیں۔ براہِ کرم اسے چلتا رکھیں۔','أولياء الأمور يحكمون على المدرسة من موقعها. أبقِه يعمل من فضلك.'],
+ 'Anything that touches student data goes through me first.':['طلبہ کے ڈیٹا سے متعلق ہر کام پہلے میرے پاس آئے گا۔','كل ما يمس بيانات الطلاب يمر عليّ أولاً.'],
+ 'I sign the permission letters. Test only what the letter says.':['اجازت نامے میں دستخط کرتی ہوں۔ صرف وہی ٹیسٹ کریں جو خط میں لکھا ہے۔','أنا أوقّع خطابات الإذن. اختبر فقط ما يذكره الخطاب.'],
+ 'Always save the config: copy running-config startup-config. Ask me how I learned that.':['کنفیگ ہمیشہ محفوظ کریں: copy running-config startup-config۔ پوچھیں کہ میں نے یہ کیسے سیکھا۔','احفظ الإعدادات دائماً: copy running-config startup-config. اسألني كيف تعلمت ذلك.'],
+ 'A switch with no password on the console is a switch someone else owns.':['جس سوئچ کے کنسول پر پاس ورڈ نہ ہو، وہ کسی اور کا سوئچ ہے۔','المحوّل الذي لا كلمة مرور على الكونسول الخاص به يملكه شخص آخر.'],
+ 'When in doubt, show ip interface brief. Then look again.':['شک ہو تو show ip interface brief۔ پھر دوبارہ دیکھیں۔','عند الشك: show ip interface brief. ثم انظر مرة أخرى.'],
+ 'Write the change down before you make it. Future you will thank you.':['تبدیلی کرنے سے پہلے لکھ لیں۔ آنے والا کل آپ کا شکریہ ادا کرے گا۔','اكتب التغيير قبل أن تنفذه. ستشكر نفسك لاحقاً.']};
+const DPAT=[[/^Hint (\d+) of (\d+)(.*)$/,(m,l)=>`${DICT.Hint[l]} ${m[1]}/${m[2]}${m[3]}`],[/^Step (\d+) of (\d+)$/,(m,l)=>`${['قدم','الخطوة'][l]} ${m[1]}/${m[2]}`],[/^(\d+) m$/,(m,l)=>`${m[1]} ${['میٹر','م'][l]}`],[/^E {2}Talk to (.+)$/,(m,l)=>`E  ${['بات کریں:','تحدث إلى'][l]} ${m[1]}`],[/^Continue: (.+)$/,(m,l)=>`${['جاری رکھیں:','تابع:'][l]} ${m[1]}`]];
+function T(s){const l=CFG.lang==='ur'?0:CFG.lang==='ar'?1:-1;if(l<0||!s)return s;const k=s.trim();if(DICT[k])return s.replace(k,DICT[k][l]);for(const[rx,f]of DPAT){const m=k.match(rx);if(m)return s.replace(k,f(m,l))}return s}
+const ORIG=new WeakMap();let trObs=null;
+function trNode(n){if(n.nodeType!==3||!n.parentElement||n.parentElement.closest('#pbody,pre,code,textarea,.term,#aichat,#capList,#socEv,.mcard b,.mcard .ms,.tk-s,#ticket ol,#ticket h3,.tk-hint'))return;const o=ORIG.has(n)?ORIG.get(n):n.nodeValue;if(!o.trim())return;const v=T(o);if(v!==o){ORIG.set(n,o);if(n.nodeValue!==v)n.nodeValue=v}else if(ORIG.has(n)&&n.nodeValue!==o){n.nodeValue=o;ORIG.delete(n)}}
+function trTree(root){const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let n;while(n=w.nextNode())trNode(n)}
+function setLang(){document.documentElement.lang=CFG.lang;const app=$('#app');if(trObs){trObs.disconnect();trObs=null}
+ if(CFG.lang!=='en'){trTree(app);trObs=new MutationObserver(ms=>{trObs.disconnect();for(const m of ms){if(m.type==='characterData')trNode(m.target);else m.addedNodes.forEach(x=>x.nodeType===3?trNode(x):x.nodeType===1&&trTree(x))}trObs.observe(app,{childList:true,subtree:true,characterData:true})});trObs.observe(app,{childList:true,subtree:true,characterData:true})}
+ else{const w=document.createTreeWalker(app,NodeFilter.SHOW_TEXT);let n;while(n=w.nextNode())if(ORIG.has(n)){n.nodeValue=ORIG.get(n);ORIG.delete(n)}}
+ if(typeof renderTicket==='function'&&st.mission)renderTicket()}
+function trOf(m){if(CFG.lang==='en')return null;return store.get('tr:'+CFG.lang+':'+m.id,null)}
+async function translateMission(m){if(!sample||st.trBusy||st.trFail===m.id+CFG.lang)return;const lang=CFG.lang,src={title:m.title,lvl:m.lvl,story:m.story,goals:m.goals.map(g=>g[0]),hints:m.hints};st.trBusy=m.id;renderTicket();
+ try{const r=await sample.json(`Translate this help-desk ticket from a network-training game into ${LANGS[lang].name}. Keep these exactly as written, in Latin letters: commands and anything that looks like typed input, IP and MAC addresses, device names in capitals (like STAFF-PC1, ASW2, R1), interface names, protocol acronyms, menu and tab names. Natural, simple ${LANGS[lang].name} for a student. Return JSON with the same keys and the same number of items in each list.\n\n${JSON.stringify(src)}`,{modelTier:'quick'});
+  if(r&&r.title&&Array.isArray(r.goals)&&r.goals.length===src.goals.length&&Array.isArray(r.hints)&&r.hints.length===src.hints.length&&typeof r.story==='string')store.set('tr:'+lang+':'+m.id,{title:String(r.title),lvl:String(r.lvl||m.lvl),story:r.story,goals:r.goals.map(String),hints:r.hints.map(String)});else st.trFail=m.id+lang}
+ catch(e){st.trFail=m.id+lang}st.trBusy=null;if(st.mission===m)renderTicket()}
+
 function openMissions(){if(document.pointerLockElement)document.exitPointerLock();const el=$('#missions');el.hidden=false;
- el.innerHTML=`<div class="mwrap"><header><h2>Help-desk tickets</h2><button class="x" id="mclose" aria-label="Close">✕</button></header><div class="mgrid">${SC.MISSIONS.map((m,i)=>`<button class="mcard ${prog[m.id]?'done':''} ${st.mission===m?'cur':''}" data-id="${m.id}"><span class="mn">${m.id==='sandbox'?'∞':i+1}</span><span class="ml">${esc(m.lvl)}</span><b>${esc(m.title)}</b><span class="ms">${esc(m.story.slice(0,110))}${m.story.length>110?'…':''}</span>${prog[m.id]?'<span class="mdone">Solved</span>':''}</button>`).join('')}</div></div>`;
- $('#mclose').onclick=()=>el.hidden=true;$$('.mcard').forEach(b=>b.onclick=()=>{el.hidden=true;start(b.dataset.id)})}
+ const tab=st.mtab||'career';el.innerHTML=`<div class="mwrap"><header><h2>${tab==='career'?'Career':'All tickets'}</h2><div class="seg2"><button data-mt="career" class="${tab==='career'?'on':''}">Career</button><button data-mt="all" class="${tab==='all'?'on':''}">All tickets</button></div><button class="x" id="mclose" aria-label="Close">✕</button></header>${tab==='career'?careerHtml():`<div class="mgrid">${SC.MISSIONS.map((m,i)=>`<button class="mcard ${prog[m.id]?'done':''} ${st.mission===m?'cur':''}" data-id="${m.id}"><span class="mn">${m.id==='sandbox'?'∞':i+1}</span><span class="ml">${esc(m.lvl)}</span><b>${esc(m.title)}</b><span class="ms">${esc(m.story.slice(0,110))}${m.story.length>110?'…':''}</span>${prog[m.id]?'<span class="mdone">Solved</span>':''}</button>`).join('')}</div>`}</div>`;
+ $('#mclose').onclick=()=>el.hidden=true;$$('.mcard').forEach(b=>b.onclick=()=>{el.hidden=true;start(b.dataset.id)});$$('[data-mt]').forEach(b=>b.onclick=()=>{st.mtab=b.dataset.mt;openMissions()});
+ const cs=$('#cskills');if(cs)cs.onclick=async()=>{try{await navigator.clipboard.writeText(skillsSummary());toast('Skills summary copied. Paste it into your CV notes.','ok')}catch(e){toast('Copy is blocked here.','err')}}}
 
 /* ---------- screens in the world ---------- */
 const scv=document.createElement('canvas');const sg=scv.getContext('2d');
@@ -440,13 +513,14 @@ function buildStart(){const last=store.get('last',null);const solved=SC.MISSIONS
  const first=SC.MISSIONS.find(m=>!prog[m.id])||SC.MISSIONS[0];$('#playBtn').textContent=solved?`Continue: ${first.title}`:`Start your first shift`;$('#playBtn').onclick=()=>{audio();start(first.id)};$('#progTxt').textContent=`${solved} of ${SC.MISSIONS.length-1} tickets solved · ${XP.total} XP · ${rankOf(XP.total).name}`;xpBadge()}
 function openSettings(){if(document.pointerLockElement)document.exitPointerLock();const el=$('#settings');el.hidden=false;
  el.innerHTML=`<div class="mwrap sm"><header><h2>Settings</h2><button class="x" id="sclose" aria-label="Close">✕</button></header><div class="form">
+ <label>Language<select id="s_lg">${Object.entries(LANGS).map(([k,v])=>`<option value="${k}" ${CFG.lang===k?'selected':''}>${v.label}</option>`).join('')}</select></label>
  <label>Graphics<select id="s_q"><option value="high">High (shadows, bloom, MSAA)</option><option value="medium">Medium</option><option value="low">Low (fast on older laptops)</option></select></label>
  <label>Packet speed<select id="s_sp"><option value="slow">Slow motion</option><option value="normal">Normal</option><option value="fast">Fast</option></select></label>
  <label>Mouse sensitivity<input type="range" id="s_se" min=".3" max="2.5" step=".1" value="${CFG.sens}"></label><label class="tl"><span class="tog"><input type="checkbox" id="s_in" ${CFG.invert?'checked':''}><span></span></span>Invert mouse Y</label>
  <label class="tl"><span class="tog"><input type="checkbox" id="s_so" ${CFG.sound?'checked':''}><span></span></span>Sound</label><label class="tl"><span class="tog"><input type="checkbox" id="s_gd" ${CFG.guide?'checked':''}><span></span></span>Guide arrow to the next step</label></div>
  <p class="note">Controls: WASD walk · Shift run · mouse look · click use tool · E open device · 1 hand · 2 straight Cat6 · 3 crossover · 4 fiber · 5 console · 6 tester · B bag · Q drop cable · Z undo unplug · M map · P packets · H mentor · G hint · Esc close</p></div>`;
  $('#s_q').value=CFG.quality;$('#s_sp').value=CFG.speed;$('#sclose').onclick=()=>el.hidden=true;
- const sv=()=>{CFG.quality=$('#s_q').value;CFG.speed=$('#s_sp').value;CFG.sens=+$('#s_se').value;CFG.invert=$('#s_in').checked;CFG.sound=$('#s_so').checked;CFG.guide=$('#s_gd').checked;store.set('cfg',CFG);GFX.quality(qualityOf(CFG.quality));S.hop=SPEEDS[CFG.speed];if(!CFG.sound&&humG)humG.gain.value=0;$$('#spd button').forEach(x=>x.classList.toggle('on',x.dataset.s===CFG.speed))};
+ const sv=()=>{const lg=$('#s_lg').value;if(lg!==CFG.lang){CFG.lang=lg;setLang()}CFG.quality=$('#s_q').value;CFG.speed=$('#s_sp').value;CFG.sens=+$('#s_se').value;CFG.invert=$('#s_in').checked;CFG.sound=$('#s_so').checked;CFG.guide=$('#s_gd').checked;store.set('cfg',CFG);GFX.quality(qualityOf(CFG.quality));S.hop=SPEEDS[CFG.speed];if(!CFG.sound&&humG)humG.gain.value=0;$$('#spd button').forEach(x=>x.classList.toggle('on',x.dataset.s===CFG.speed))};
  $$('#settings select,#settings input').forEach(i=>i.onchange=sv)}
 $('#bSoc').onclick=()=>toggleSoc();$('#socx').onclick=()=>toggleSoc(false);$('#bMis').onclick=openMissions;$('#bMap').onclick=()=>toggleMap();$('#bCap').onclick=()=>toggleCap();$('#bAi').onclick=()=>toggleAi();$('#bSet').onclick=openSettings;$('#mapx').onclick=()=>toggleMap(false);$('#capx').onclick=()=>toggleCap(false);$('#aix').onclick=()=>toggleAi(false);
 $('#tkMin').onclick=()=>{st.tkMin=!st.tkMin;$('#ticket').classList.toggle('min',st.tkMin)};
@@ -471,6 +545,7 @@ function guide(){const g=guideTarget(),G=$('#guide'),P=$('#gpin');
  if(s&&!here&&s[0]>8&&s[1]>8&&s[0]<cv.clientWidth-8&&s[1]<cv.clientHeight-8){P.hidden=false;P.style.transform=`translate(${s[0].toFixed(1)}px,${s[1].toFixed(1)}px) translate(-50%,${ceil?'0':'-100%'})`;P.classList.toggle('up',ceil);if($('#gpinL').textContent!==g.name)$('#gpinL').textContent=g.name}else P.hidden=true}
 
 /* ---------- loop ---------- */
+setLang();
 SC.build();settle(6);WORLD.build();drawBoard();buildStart();
 let last=performance.now(),scrT=0,hovT=0;
 function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;st.t+=dt;
@@ -480,7 +555,7 @@ function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;st.t+=dt;
  if(st.started){cam.pos=[st.pos[0],1.65+Math.sin(st.bob)*.025*Math.min(1,Math.hypot(...st.vel)/2.5),st.pos[2]];cam.yaw=st.yaw;cam.pitch=st.pitch}
  else{const a=st.t*.06;cam.pos=[4.6+Math.sin(a)*1.4,1.55,4.6+Math.cos(a)*.6];cam.yaw=-.35+Math.sin(a)*.25;cam.pitch=-.06}
  if(glOk){const f=[Math.cos(cam.pitch)*Math.sin(cam.yaw),Math.sin(cam.pitch),-Math.cos(cam.pitch)*Math.cos(cam.yaw)];
-  hovT-=dt;if(st.started&&hovT<=0){hovT=.05;st.hover=anyOverlay()?null:WORLD.pick(cam.pos,f);if(st.hover&&st.hover.dev)st.lastDev=st.hover.dev}
+  hovT-=dt;if(st.started&&hovT<=0){hovT=.05;st.hover=anyOverlay()?null:WORLD.pick(cam.pos,f);if(st.hover&&st.hover.dev)st.lastDev=st.hover.dev;npcHud()}
   cam.fwd=f;WORLD.held(cam,st.started?st.tool:'',st.pending);GFX.frame(cam,WORLD.glows(st.t,S.now),st.t)}
  if(st.started){hud();guide()}
  scrT-=dt;if(scrT<=0){scrT=.8;drawScreens()}if(boardT>0){boardT-=dt;if(boardT<=0)drawBoard()}

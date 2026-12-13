@@ -15,10 +15,11 @@ const MT={
  glassFrame:{c:C('#25282c'),r:.3,mt:.9},win:{c:[1,1,1],r:.05,mode:4},red:{c:C('#c42a1c'),r:.35,mt:.2},crac:{c:C('#d7d9dc'),r:.5,mt:.2},grille:{c:C('#585c61'),r:.5,mt:.7,mode:8},
  screenOff:{c:C('#08090a'),r:.15},bezel:{c:C('#141517'),r:.4,mt:.3},kiosk:{c:C('#d4d6d9'),r:.4,mt:.6},lap:{c:C('#b9bcc0'),r:.3,mt:.9},
  cableCu:{c:C('#2e7ad1'),r:.45},cableXo:{c:C('#d2435f'),r:.45},cableCon:{c:C('#7fc6ee'),r:.5},cableFi:{c:C('#f29a1d'),r:.4},cableHeld:{c:C('#2e7ad1'),r:.45},cableFiH:{c:C('#f29a1d'),r:.4},boot:{c:C('#b9dcf4'),r:.3},
- concrete:{c:C('#6f6e6a'),r:.8,mode:9},plinth:{c:C('#2a2c30'),r:.6},ups:{c:C('#1a1b1d'),r:.45,mt:.4,mode:10},yellow:{c:C('#e8b923'),r:.5}};
+ concrete:{c:C('#6f6e6a'),r:.8,mode:9},skin1:{c:C('#c68b5f'),r:.7},skin2:{c:C('#8d5a3b'),r:.7},skin3:{c:C('#e0b38f'),r:.7},hair:{c:C('#1d1612'),r:.9},hairG:{c:C('#8f8a84'),r:.9},scarf:{c:C('#6d3550'),r:.95,mode:7},
+ shirtB:{c:C('#3d5a80'),r:.9,mode:7},shirtG:{c:C('#5c7a52'),r:.9,mode:7},shirtW:{c:C('#e8e4dc'),r:.9,mode:7},suit:{c:C('#262a31'),r:.8,mode:7},pants:{c:C('#2b2f36'),r:.9,mode:7},shoe:{c:C('#151515'),r:.5},plinth:{c:C('#2a2c30'),r:.6},ups:{c:C('#1a1b1d'),r:.45,mt:.4,mode:10},yellow:{c:C('#e8b923'),r:.5}};
 const at=(m,e)=>({...m,mode:5,e:e||0});
 
-let B,DV={},PORTS=[],COLL=[],LEDS=[],DECOR=[],SCREENS={},TRAY_Y=2.58,cablePaths=new Map();
+let NPCS=[];let B,DV={},PORTS=[],COLL=[],LEDS=[],DECOR=[],SCREENS={},TRAY_Y=2.58,cablePaths=new Map();
 const FACE={'+z':'pz','-z':'nz','+x':'px','-x':'nx'};const OPP={pz:'nz',nz:'pz',px:'nx',nx:'px'};
 function TF(o,f){const F=f==='+z'?[0,0,1]:f==='-z'?[0,0,-1]:f==='+x'?[1,0,0]:[-1,0,0];const r=v.cross([0,1,0],F);
  const w=(x,y,z)=>[o[0]+r[0]*x+F[0]*z,o[1]+y,o[2]+r[2]*x+F[2]*z];const rk=r[0]>.5?'px':r[0]<-.5?'nx':r[2]>.5?'pz':'nz';
@@ -121,7 +122,17 @@ function lightPanel(x,z,cool){box(x-.6,2.985,z-.3,x+.6,3,z+.3,MT.frame);box(x-.5
  GFX.L.pts.push({pos:[x,2.8,z],col:cool?[1.9,2.2,2.6]:[2.6,2.35,2.0],r:cool?6.5:7.5})}
 
 /* ---------- build ---------- */
-function build(){GFX.atlasReset();B=new GFX.Builder();DV={};PORTS=[];COLL=[];LEDS=[];DECOR=[];SCREENS={};GFX.L.pts=[];const D=n=>NL.dev(n);
+const FDIR={'+z':[0,1],'-z':[0,-1],'+x':[1,0],'-x':[-1,0]};
+function person(o){const[x,z]=o.pos,D=FDIR[o.face],S=[-D[1],D[0]];const sk=MT[o.skin||'skin1'],sh=MT[o.shirt||'shirtB'],hr=MT[o.hair||'hair'],pt=MT.pants;
+ const P=(f,s2,y)=>[x+D[0]*f+S[0]*s2,y,z+D[1]*f+S[1]*s2];const T=(a,b,r,m)=>B.tube([a,b],r,m,8);
+ if(o.seated){for(const sd of[-.1,.1]){T(P(-.02,sd,.56),P(.42,sd,.56),.075,pt);T(P(.42,sd,.56),P(.46,sd,.08),.06,pt);B.box(...P(.42,sd-.05,0),...P(.6,sd+.05,.07),MT.shoe)}
+  B.cyl(...P(-.06,0,.52),.17,.5,12,sh);for(const sd of[-.21,.21]){T(P(-.04,sd,.98),P(.2,sd*1.05,.8),.055,sh);T(P(.2,sd*1.05,.8),P(.46,sd*.6,.78),.045,sk)}
+  B.cyl(...P(-.05,0,1.02),.05,.08,8,sk);B.sphere(...P(-.04,0,1.2),.11,sk,12);o.head=P(-.04,0,1.2)}
+ else{for(const sd of[-.09,.09]){T(P(0,sd,.92),P(0,sd,.07),.07,pt);B.box(...P(-.05,sd-.05,0),...P(.14,sd+.05,.07),MT.shoe)}
+  B.cyl(...P(0,0,.9),.18,.56,12,sh);for(const sd of[-.23,.23]){T(P(0,sd,1.42),P(.04,sd*1.08,1.12),.055,sh);T(P(.04,sd*1.08,1.12),P(.1,sd*1.02,.9),.045,sk)}
+  B.cyl(...P(0,0,1.46),.05,.08,8,sk);B.sphere(...P(0,0,1.64),.11,sk,12);o.head=P(0,0,1.64);coll(x-.25,z-.25,x+.25,z+.25)}
+ const h=o.head;if(o.scarf){B.sphere(h[0]-D[0]*.015,h[1]+.01,h[2]-D[1]*.015,.125,MT.scarf,12)}else B.sphere(h[0]-D[0]*.03,h[1]+.035,h[2]-D[1]*.03,.112,hr,12,.85);NPCS.push(o)}
+function build(){GFX.atlasReset();NPCS=[];B=new GFX.Builder();DV={};PORTS=[];COLL=[];LEDS=[];DECOR=[];SCREENS={};GFX.L.pts=[];const D=n=>NL.dev(n);
  const X1=28,Z1=18;
  // floors
  box(9,-.05,0,X1,0,Z1,MT.floor,{py:true,px:false,nx:false,pz:false,nz:false,ny:false});box(0,-.05,0,9,0,10,MT.raised,{});box(0,-.05,10,9,0,Z1,MT.floor,{});
@@ -207,6 +218,9 @@ function build(){GFX.atlasReset();B=new GFX.Builder();DV={};PORTS=[];COLL=[];LED
  // printer
  {box(23.6,0,14.2,24.6,.62,14.8,MT.devLight);coll(23.6,14.2,24.6,14.8);const T=TF([24.1,.62,14.8],'+z');lbox(T,-.24,0,-.42,.24,.34,0,MT.white);lbox(T,-.2,.3,-.3,.2,.36,-.05,MT.devLight);lbox(T,-.2,.08,0,.2,.12,.08,MT.devLight);
   const R=reg(D('PRINTER'),T,T.w(-.24,0,-.42),T.w(.24,.34,0),{w:.48});port(R,T,D('PRINTER').ifs[0],.17,.2,'cu');R.leds.push({p:T.w(-.15,.28,.003),k:'pwr'})}
+ // people
+ person({id:'sara',pos:[24.5,2.42],face:'+z',seated:true,skin:'skin1',shirt:'shirtB',scarf:true});person({id:'ayesha',pos:[16,14.62],face:'-z',seated:true,skin:'skin3',shirt:'shirtW',scarf:true});
+ person({id:'nadia',pos:[4,15.72],face:'+z',seated:true,skin:'skin1',shirt:'suit',scarf:true});person({id:'imran',pos:[10.6,15.4],face:'+x',skin:'skin2',shirt:'shirtG'});
  // AP on ceiling
  {const ap=D('AP1');const x=16.5,z=6.2;B.cyl(x,2.94,z,.14,.045,24,MT.white);B.cyl(x,2.985,z,.05,.02,12,MT.devLight);const T=TF([x,2.94,z+.14],'+z');
   const R=reg(ap,T,[x-.14,2.94,z-.14],[x+.14,2.985,z+.14],{w:.28});port(R,T,ap.ifs[0],0,.022,'cu');R.ring=[x,2.935,z]}
@@ -304,4 +318,4 @@ function pick(o,d){let best=null;for(const P of PORTS){const t=rayBox(o,d,P.box)
  if(best&&(!bd||best.t<=bd.t+.03))return best;return bd}
 function collide(p,r){for(const c of COLL){const x=Math.max(c[0],Math.min(p[0],c[2])),z=Math.max(c[1],Math.min(p[2],c[3]));const dx=p[0]-x,dz=p[2]-z;const d=Math.hypot(dx,dz);
  if(d<r){if(d>1e-5){p[0]=x+dx/d*r;p[2]=z+dz/d*r}else{const L=[p[0]-c[0],c[2]-p[0],p[2]-c[1],c[3]-p[2]];const m=Math.min(...L);if(m===L[0])p[0]=c[0]-r;else if(m===L[1])p[0]=c[2]+r;else if(m===L[2])p[2]=c[1]-r;else p[2]=c[3]+r}}}return p}
-return{build,rebuildCables,glows,pick,collide,held,DV:()=>DV,PORTS:()=>PORTS,SCREENS:()=>SCREENS,portOf,pathAt,cablePaths:()=>cablePaths,MT}})();
+return{NPCS:()=>NPCS,build,rebuildCables,glows,pick,collide,held,DV:()=>DV,PORTS:()=>PORTS,SCREENS:()=>SCREENS,portOf,pathAt,cablePaths:()=>cablePaths,MT}})();
