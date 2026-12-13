@@ -266,6 +266,34 @@ function showPsIf(d,f){if(!f||!f.ps)return '% Invalid interface';const P=f.ps;
  return `Port Security              : ${P.on?'Enabled':'Disabled'}\nPort Status                : ${!P.on?'Secure-down':f.err?'Secure-shutdown':NL.ifUp(f)?'Secure-up':'Secure-down'}\nViolation Mode             : ${P.viol[0].toUpperCase()+P.viol.slice(1)}\nMaximum MAC Addresses      : ${P.max}\nTotal MAC Addresses        : ${P.macs.length}\nConfigured MAC Addresses   : ${P.macs.filter(m=>m.static).length}\nSticky MAC Addresses       : ${P.macs.filter(m=>m.sticky).length}\nLast Source Address        : ${P.last||(P.macs[0]||{}).mac||'0000.0000.0000'}\nSecurity Violation Count   : ${P.count}`}
 function showPsAddr(d){let s='          Secure Mac Address Table\n-----------------------------------------------------------\nVlan    Mac Address         Type                     Ports\n----    -----------         ----                     -----\n';
  for(const f of psPorts(d))for(const m of f.ps.macs)s+=pad(f.sw.vlan,8)+pad(m.mac,20)+pad(m.static?'SecureConfigured':m.sticky?'SecureSticky':'SecureDynamic',25)+f.name+'\n';return s}
+const U6=a=>NL.fmt6(a).toUpperCase();
+const v6R=(d,o)=>{if(d.type!=='router'&&d.type!=='l3switch'){o('% IPv6 routing needs a router or a Layer 3 switch');return false}return true};
+add(CF,'ipv6 unicast-routing',(d,s,a,o)=>{if(!v6R(d,o))return;d.v6route=true;NL.emit('cfg',d)},'Route IPv6 and send Router Advertisements');
+add(CF,'no ipv6 unicast-routing',(d)=>{d.v6route=false;NL.emit('cfg',d)},'Stop routing IPv6');
+add(CF,'ipv6 route <word> <word> [rest]',(d,s,a,o)=>{if(!v6R(d,o))return;const P=NL.parse6p(a[0]);if(!P)return o('% Invalid prefix. Use the form 2001:db8:acad::/48 or ::/0');
+ let via,ifName;const w=[a[1],...a[2].split(/\s+/).filter(Boolean)];for(const x of w){const v=NL.parse6(x);if(v!==null){via=v;continue}const r=getIf(d,[x],0,false);if(r&&r.f){ifName=r.f.name;continue}return o(`% Invalid next hop: ${x}`)}
+ if(via===undefined&&!ifName)return o('% Give a next-hop address or an exit interface');if(via!==undefined&&NL.isLL(via)&&!ifName)return o('% Interface has to be specified for a link-local nexthop');
+ const p=NL.net6(P.a,P.len);d.r6=d.r6.filter(r=>!(r.p===p&&r.len===P.len));d.r6.push({p,len:P.len,via,ifName});NL.emit('cfg',d)},'Static IPv6 route');
+add(CF,'no ipv6 route <word> [rest]',(d,s,a,o)=>{const P=NL.parse6p(a[0]);if(!P)return o('% Invalid prefix');const p=NL.net6(P.a,P.len);d.r6=d.r6.filter(r=>!(r.p===p&&r.len===P.len));NL.emit('cfg',d)},'Remove a static IPv6 route');
+add(IF,'ipv6 address <word> [rest]',(d,s,a,o)=>each(s,f=>{if(!needL3(f,o))return;const P=NL.parse6p(a[0]);if(!P)return o('% Invalid IPv6 address. Use the form 2001:db8:acad:10::1/64');
+ const eui=/^eui/i.test(a[1]||'');if(/^link/i.test(a[1]||''))return o('% Link-local addresses are built automatically from the MAC (FE80::/10 + EUI-64)');
+ if(eui&&P.len!==64)return o('% EUI-64 needs a /64 prefix');const A=eui?NL.net6(P.a,64)|NL.eui64(f.mac):P.a;
+ if(NL.isLL(A))return o('% FE80:: addresses are link-local; give a global address such as 2001:db8:...');
+ for(const g of NL.l3ifs(d))if(g!==f)for(const x of NL.glob6(g))if(NL.net6(x.a,Math.min(x.len,P.len))===NL.net6(A,Math.min(x.len,P.len)))return o(`% ${U6(NL.net6(A,P.len))}/${P.len} overlaps with ${g.name}`);
+ f.v6=(f.v6||[]).filter(x=>NL.net6(x.a,x.len)!==NL.net6(A,P.len));f.v6.push({a:A,len:P.len,eui});NL.emit('cfg',d)}),'IPv6 address for this interface');
+add(IF,'no ipv6 address [rest]',(d,s,a)=>each(s,f=>{const P=NL.parse6p(a[0]);f.v6=P?(f.v6||[]).filter(x=>x.a!==P.a&&NL.net6(x.a,x.len)!==NL.net6(P.a,P.len)):[];NL.emit('cfg',d)}),'Remove IPv6 addresses');
+add(IF,'ipv6 enable',(d,s,a,o)=>each(s,f=>{if(!needL3(f,o))return;f.v6en=true;NL.emit('cfg',d)}),'Link-local IPv6 only');
+add(IF,'no ipv6 enable',(d,s)=>each(s,f=>{f.v6en=false;NL.emit('cfg',d)}),'Turn off link-local IPv6');
+add(EX,'show ipv6 interface brief',(d,s,a,o)=>{flag('cmd:'+d.name+':show ipv6 int');let t='';for(const f of NL.l3ifs(d)){if(f.kind==='wifi')continue;const A=NL.addrs6(f);const st=!f.admin?'administratively down/down':NL.ifUp(f)?'up/up':'down/down';
+ t+=pad(f.name,23)+'['+st+']\n'+(A.length?A.map(x=>'    '+U6(x.a)+'\n').join(''):'    unassigned\n')}o(t)},'IPv6 addresses per interface');
+add(EX,'show ipv6 route',(d,s,a,o)=>{flag('cmd:'+d.name+':show ipv6 route');const R=NL.routes6(d);let t=`IPv6 Routing Table - default - ${R.length} entries\nCodes: C - Connected, L - Local, S - Static, ND - ND Default\n`;
+ const ord={S:0,ND:0,C:1,L:2};R.sort((x,y)=>(x.p<y.p?-1:x.p>y.p?1:0)||ord[x.type]-ord[y.type]);
+ for(const r of R){t+=pad(r.type,4)+U6(r.p)+'/'+r.len+` [${r.type==='S'?'1/0':r.type==='ND'?'2/0':'0/0'}]\n     via `+(r.type==='C'?r.ifc.name+', directly connected':r.type==='L'?r.ifc.name+', receive':(r.via!==undefined?U6(r.via):'')+(r.ifName?', '+r.ifName:''))+'\n'}
+ if(!d.v6route&&!R.length)t+='(empty: no IPv6 addresses configured)\n';o(t)},'IPv6 routing table');
+add(EX,'show ipv6 neighbors',(d,s,a,o)=>{let t='IPv6 Address                              Age Link-layer Addr State Interface\n';for(const[k,v]of d.nd)t+=pad(U6(k),42)+pad(Math.floor((NL.S.now-v.t)/60),4)+pad(v.mac.replace(/:/g,'').replace(/(....)(?=.)/g,'$1.'),15)+pad('REACH',6)+v.ifc.name+'\n';o(t)},'IPv6 neighbor cache (NDP)');
+async function iosPing6(d,t,o){const a=NL.parse6(t.trim().split(/\s+/)[0]);o(`Type escape sequence to abort.\nSending 5, 100-byte ICMP Echos to ${U6(a)}, timeout is 2 seconds:`);
+ let ok=0;for(let i=1;i<=5;i++){const r=await NL.ping6(d,a,{seq:i});const c=r.err==='noroute'?'%':r.err?'.':r.type==='reply'?'!':r.type==='unreach'?'U':'.';if(c==='%'){o('% No valid route for destination');return}if(c==='!')ok++;o(c,'inline')}
+ o(`\nSuccess rate is ${ok*20} percent (${ok}/5)`)}
 function showStp(d){if(d.type!=='switch'&&d.type!=='l3switch')return '% Not a switch';NL.stpRun();if(!d.stp.on)return 'Spanning tree instance(s) for vlan 1 does not exist.';const r=d.rootDev||d;
  let t=`VLAN0001\n  Spanning tree enabled protocol ${d.stp.mode==='rapid-pvst'?'rstp':'ieee'}\n  Root ID    Priority    ${r.stp.prio+1}\n             Address     ${NL.bmac(r)}\n`+(r===d?'             This bridge is the root\n':`             Cost        ${d.rootCost}\n             Port        ${d.rootPort?d.rootPort.name:'-'} (${r.name})\n`)+
  `\n  Bridge ID  Priority    ${d.stp.prio+1}  (priority ${d.stp.prio} sys-id-ext 1)\n             Address     ${NL.bmac(d)}\n\nInterface           Role Sts Cost      Prio.Nbr Type\n------------------- ---- --- --------- -------- --------------------------------\n`;
@@ -282,6 +310,7 @@ function runConf(d){const L=['Building configuration...','','Current configurati
  for(const[u,x]of Object.entries(d.users||{}))L.push(`username ${u}${x.priv>1?' privilege '+x.priv:''} ${x.plain?'password 0 '+x.secret:'secret 5 $1$'+btoa(x.secret).replace(/=/g,'').slice(0,16)}`);
  if(d.domain)L.push('ip domain-name '+d.domain);if(d.rsa)L.push('ip ssh version 2');if(d.domain||d.rsa||Object.keys(d.users||{}).length)L.push('!');
  if(d.type==='l3switch'&&d.ipRouting)L.push('ip routing','!');
+ if(d.v6route)L.push('ipv6 unicast-routing','!');
  for(const p of d.pools){L.push('ip dhcp pool '+p.name);if(p.mask)L.push(' network '+N(p.net)+' '+N(p.mask));if(p.gw)L.push(' default-router '+N(p.gw));if(p.dns)L.push(' dns-server '+N(p.dns));L.push('!')}
  if(NL.isSwitchT(d.type))for(const[v,n]of d.vlans)if(v!==1)L.push('vlan '+v,' name '+n,'!');
  if(d.type==='switch'||d.type==='l3switch'){if(d.stp.mode!=='pvst')L.push('spanning-tree mode '+d.stp.mode);if(!d.stp.on)L.push('no spanning-tree vlan 1');if(d.stp.prio!==32768)L.push('spanning-tree vlan 1 priority '+d.stp.prio);L.push('!')}
@@ -291,12 +320,14 @@ function runConf(d){const L=['Building configuration...','','Current configurati
   if(f.ps&&f.ps.on){L.push(' switchport port-security');if(f.ps.max!==1)L.push(' switchport port-security maximum '+f.ps.max);if(f.ps.viol!=='shutdown')L.push(' switchport port-security violation '+f.ps.viol);if(f.ps.sticky)L.push(' switchport port-security mac-address sticky');
    for(const m of f.ps.macs)if(m.sticky||m.static)L.push(' switchport port-security mac-address '+(m.sticky?'sticky ':'')+m.mac)}
   if(f.hsrp&&f.hsrp.vip){L.push(` standby ${f.hsrp.grp} ip ${N(f.hsrp.vip)}`);if(f.hsrp.prio!==100)L.push(` standby ${f.hsrp.grp} priority ${f.hsrp.prio}`);if(f.hsrp.preempt)L.push(` standby ${f.hsrp.grp} preempt`)}
+  if(f.v6en&&!(f.v6||[]).length)L.push(' ipv6 enable');for(const x of f.v6||[])L.push(' ipv6 address '+(x.eui?U6(NL.net6(x.a,64))+'/64 eui-64':U6(x.a)+'/'+x.len));
   if(f.helper)L.push(' ip helper-address '+N(f.helper));if(f.nat)L.push(' ip nat '+f.nat);if(f.aclIn)L.push(' ip access-group '+f.aclIn+' in');if(f.aclOut)L.push(' ip access-group '+f.aclOut+' out');
   if(!f.admin)L.push(' shutdown');L.push('!')}
  if(d.nat.over)L.push(`ip nat inside source list ${d.nat.list} interface ${d.nat.ifc} overload`);
  for(const z of d.nat.statics)L.push(z.proto?`ip nat inside source static tcp ${N(z.in)} ${z.inPort} ${N(z.g)} ${z.gport}`:`ip nat inside source static ${N(z.in)} ${N(z.g)}`);
  if(d.ospf){const O=d.ospf;L.push('router ospf '+O.pid);if(O.rid)L.push(' router-id '+N(O.rid));for(const p of O.passive)L.push(' passive-interface '+p);for(const x of O.nets)L.push(` network ${N(x.ip)} ${N(x.wc)} area ${x.area}`);if(O.dio)L.push(' default-information originate');L.push('!')}
  for(const r of d.routes)L.push('ip route '+N(r.net)+' '+N(r.mask)+' '+N(r.via));
+ for(const r of d.r6)L.push('ipv6 route '+U6(r.p)+'/'+r.len+(r.ifName?' '+r.ifName:'')+(r.via!==undefined?' '+U6(r.via):''));
  if(d.type==='switch'&&d.gw)L.push('ip default-gateway '+N(d.gw));
  for(const n of Object.keys(d.acls)){const A=d.acls[n];if(A.type){L.push(`ip access-list ${A.type} ${n}`);for(const r of A)L.push(aclLine(n,r).replace(/^access-list \S+ /,' '))}else for(const r of A)L.push(aclLine(n,r))}
  if(d.type==='switch'||d.type==='l3switch'||d.type==='router'){const V=d.vty;L.push('!','line con 0',' logging synchronous','line vty 0 4');if(V.pass)L.push(' password '+V.pass);if(V.acl)L.push(' access-class '+V.acl+' in');L.push(V.login==='local'?' login local':V.login?' login':' no login');if(V.transport!=='all')L.push(' transport input '+V.transport)}
@@ -307,7 +338,7 @@ const rtt=()=>Math.max(1,Math.round(1+Math.random()*3));
 async function target(d,t,o){t=(t||'').trim().split(/\s+/)[0];if(!t){o('% Incomplete command.');return null}const n=I(t);if(n!==null)return n;
  if(!d.dns&&!NL.isHostT(d.type)){o(`Translating "${t}"...domain server (255.255.255.255)\n% Unrecognized host or address, or protocol not running.`);return null}
  const r=await NL.resolve(d,t);if(r.err){o(NL.isHostT(d.type)?`Ping request could not find host ${t}. Please check the name and try again.`:`% Unrecognized host or address: ${t}`);if(r.err==='nx'||r.err==='timeout')flag('nslookup-fail');return null}return r.ip}
-async function iosPing(d,t,o){const ip=await target(d,t,o);if(ip===null)return;o(`Type escape sequence to abort.\nSending 5, 100-byte ICMP Echos to ${N(ip)}, timeout is 2 seconds:`);
+async function iosPing(d,t,o){if(NL.parse6((t||'').trim().split(/\s+/)[0])!==null)return iosPing6(d,t,o);const ip=await target(d,t,o);if(ip===null)return;o(`Type escape sequence to abort.\nSending 5, 100-byte ICMP Echos to ${N(ip)}, timeout is 2 seconds:`);
  let line='',ok=0;for(let i=1;i<=5;i++){const r=await NL.ping(d,ip,{seq:i});const c=r.err?'.':r.type===0?'!':r.type===3?'U':'.';if(c==='!')ok++;line+=c;o(c,'inline')}
  o(`\nSuccess rate is ${ok*20} percent (${ok}/5)`)}
 async function iosTrace(d,t,o){const ip=await target(d,t,o);if(ip===null)return;o(`Type escape sequence to abort.\nTracing the route to ${N(ip)}\n`);
@@ -323,7 +354,8 @@ async function hostCmd(d,line,o){const t=line.trim().split(/\s+/);const c=(t[0]|
  if(c==='hostname')return o(d.name);
  if(c==='getmac')return o(d.ifs.map(x=>x.mac.replace(/:/g,'-').toUpperCase()+'   '+x.name).join('\n'));
  if(c==='ipconfig'){flagCmd();const a=(t[1]||'').toLowerCase();
-  if(a==='/release'){f.ip=0;f.mask=0;d.gw=0;NL.emit('cfg',d);return o(`Ethernet adapter ${f.name}: address released.`)}
+  if(a==='/renew6'){for(const x of d.ifs)NL.sendRS(d,x);o('Sent a Router Solicitation. Waiting for a Router Advertisement...');await new Promise(res=>{const t0=S.now;const iv=setInterval(()=>{if(S.now-t0>1.5){clearInterval(iv);res()}},50)})}
+  else if(a==='/release'){f.ip=0;f.mask=0;d.gw=0;NL.emit('cfg',d);return o(`Ethernet adapter ${f.name}: address released.`)}
   if(a==='/renew'){if(!d.dhcp)return o('The adapter uses a static address. Switch it to DHCP in the IP settings tab first.');if(!NL.linkUp(f))return o(`An error occurred while renewing interface ${f.name}: the media is disconnected.`);
    o('Renewing...');NL.dhcpStart(d,f);const t0=S.now;await new Promise(res=>{const iv=setInterval(()=>{if(d.dhcpState&&(d.dhcpState.phase==='bound'||d.dhcpState.phase==='failed')||S.now-t0>60){clearInterval(iv);res()}},100)});
    if(d.dhcpState.phase!=='bound')o('An error occurred while renewing: unable to contact your DHCP server. Request has timed out.');}
@@ -331,9 +363,15 @@ async function hostCmd(d,line,o){const t=line.trim().split(/\s+/);const c=(t[0]|
    s+=`\n${name}:\n\n`;if(!NL.linkUp(x)){s+='   Media State . . . . . . . . . . . : Media disconnected\n';continue}
    if(a==='/all')s+=`   Physical Address. . . . . . . . . : ${x.mac.replace(/:/g,'-').toUpperCase()}\n   DHCP Enabled. . . . . . . . . . . : ${d.dhcp?'Yes':'No'}\n`;
    const apipa=x.ip&&N(x.ip).startsWith('169.254.');
-   s+=`   ${apipa?'Autoconfiguration IPv4 Address':'IPv4 Address. . . . . . . . . . .'} : ${x.ip?N(x.ip):'0.0.0.0'}\n   Subnet Mask . . . . . . . . . . . : ${N(x.mask)}\n   Default Gateway . . . . . . . . . : ${d.gw?N(d.gw):''}\n`;
+   for(const v of NL.glob6(x))s+=`   IPv6 Address. . . . . . . . . . . : ${NL.fmt6(v.a)}\n`;s+=`   Link-local IPv6 Address . . . . . : ${NL.fmt6(NL.llOf(x))}%${11+d.ifs.indexOf(x)}\n`;
+   const g6=d.gw6&&d.gw6.ifc===x?NL.fmt6(d.gw6.a)+'%'+(11+d.ifs.indexOf(x)):'';
+   s+=`   ${apipa?'Autoconfiguration IPv4 Address':'IPv4 Address. . . . . . . . . . .'} : ${x.ip?N(x.ip):'0.0.0.0'}\n   Subnet Mask . . . . . . . . . . . : ${N(x.mask)}\n   Default Gateway . . . . . . . . . : ${g6?g6+(d.gw?'\n                                       '+N(d.gw):''):d.gw?N(d.gw):''}\n`;
    if(a==='/all')s+=`   DNS Servers . . . . . . . . . . . : ${d.dns?N(d.dns):''}\n`}return o(s)}
- if(c==='ping'){flagCmd();let n=4;const i=t.indexOf('-n');if(i>0){n=Math.min(20,+t[i+1]||4);t.splice(i,2)}const ip=await target(d,t[1],o);if(ip===null)return;
+ if(c==='ping'){flagCmd();let n=4;const i=t.indexOf('-n');if(i>0){n=Math.min(20,+t[i+1]||4);t.splice(i,2)}if(t[1]==='-6')t.splice(1,1);
+  const a6=NL.parse6(t[1]||'');if(a6!==null){const A=NL.fmt6(a6);o(`\nPinging ${A} with 32 bytes of data:`);let ok=0;
+   for(let k=1;k<=n;k++){const r=await NL.ping6(d,a6,{seq:k});if(r.err==='noroute'){o('PING: transmit failed. General failure.');continue}if(r.err){o('Request timed out.');continue}
+    if(r.type==='reply'){ok++;o(`Reply from ${A}: time=${rtt()}ms`)}else o(`Reply from ${NL.fmt6(r.from)}: ${r.type==='timex'?'TTL expired in transit.':'Destination net unreachable.'}`)}
+   return o(`\nPing statistics for ${A}:\n    Packets: Sent = ${n}, Received = ${ok}, Lost = ${n-ok} (${Math.round((n-ok)*100/n)}% loss)`)}const ip=await target(d,t[1],o);if(ip===null)return;
   o(`\nPinging ${t[1]}${t[1]!==N(ip)?' ['+N(ip)+']':''} with 32 bytes of data:`);let ok=0,lost=0;
   for(let k=1;k<=n;k++){const r=await NL.ping(d,ip,{seq:k});if(r.err==='noroute'){o('PING: transmit failed. General failure.');lost++;continue}
    if(r.err){o('Request timed out.');lost++;continue}if(r.type===0){ok++;o(`Reply from ${N(r.from)}: bytes=32 time=${rtt()}ms TTL=${r.ttl}`)}else{lost++;o(`Reply from ${N(r.from)}: ${r.type===11?'TTL expired in transit.':'Destination host unreachable.'}`)}}

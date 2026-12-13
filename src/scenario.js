@@ -198,6 +198,22 @@ const MISSIONS=[
   ['CORE is Active (priority above 100, preempt) and R1 is Standby',()=>{const a=d('CORE').svis.get(10),b=d('R1').subs.get('Gi0/2.10');return a.hsrpState==='Active'&&a.hsrp.prio>100&&a.hsrp.preempt&&!!b&&b.hsrpState==='Standby'}],
   ['Fail-over: shut CORE Vlan10, then STAFF-PC1 opens http://example.com',()=>!d('CORE').svis.get(10).admin&&(d('R1').subs.get('Gi0/2.10')||{}).hsrpState==='Active'&&F('http:STAFF-PC1:example.com')]],
  hints:['On CORE: interface vlan 10 → ip address 10.0.10.2 255.255.255.0','Still on Vlan10: standby 1 ip 10.0.10.1 → standby 1 priority 110 → standby 1 preempt. On R1: interface g0/2.10 → standby 1 ip 10.0.10.1','show standby brief on both. Then on CORE: interface vlan 10 → shutdown, and on STAFF-PC1: curl http://example.com']},
+{id:'m19',title:'The IPv6 pilot',lvl:'IPv6 + SLAAC',who:'Network team',
+ story:'The school is joining the national IPv6 pilot and got the prefix 2001:db8:acad::/48. Start inside the building: CORE must route IPv6 between the staff VLAN and the servers. The PCs need no setup; they build their own addresses from the router advertisements (SLAAC). IPv4 stays as it is (dual stack).',
+ setup(){},
+ goals:[['Turn on IPv6 routing on CORE',()=>d('CORE').v6route],
+  ['CORE Vlan10 gets 2001:db8:acad:10::1/64 and Vlan99 gets 2001:db8:acad:99::1/64',()=>{const c=d('CORE');return [[10,'2001:db8:acad:10::1'],[99,'2001:db8:acad:99::1']].every(([v,a])=>NL.glob6(c.svis.get(v)).some(x=>NL.fmt6(x.a)===a&&x.len===64))}],
+  ['STAFF-PC1 builds its own 2001:db8:acad:10:: address (check with ipconfig)',()=>NL.glob6(d('STAFF-PC1').ifs[0]).some(x=>NL.fmt6(x.a).startsWith('2001:db8:acad:10:'))&&F('cmd:STAFF-PC1:ipconfig')],
+  ['STAFF-PC1 pings SRV-WEB over IPv6',()=>F('ping6:STAFF-PC1>SRV-WEB')]],
+ hints:['On CORE: conf t → ipv6 unicast-routing','interface vlan 10 → ipv6 address 2001:db8:acad:10::1/64, then interface vlan 99 → ipv6 address 2001:db8:acad:99::1/64','On SRV-WEB run ipconfig to read its new IPv6 address, then on STAFF-PC1: ping <that address>. ipconfig /renew6 asks the router again.']},
+{id:'m20',title:'IPv6 to the edge router',lvl:'IPv6 static routes',who:'Network team',
+ story:'IPv6 works inside the building. Now carry it to R1 over the routed link 10.0.0.0/30, which gets the IPv6 subnet 2001:db8:acad:1::/64. There is no IPv6 OSPF yet, so use static routes in both directions.',
+ setup(){const c=d('CORE');c.v6route=true;for(const v of[10,20,99]){const f=c.svis.get(v);f.v6=[{a:NL.parse6('2001:db8:acad:'+v+'::1'),len:64}]}NL.v6Watch()},
+ goals:[['R1 Gi0/1 is 2001:db8:acad:1::1/64 and CORE Gi1/0/20 is 2001:db8:acad:1::2/64; R1 routes IPv6',()=>d('R1').v6route&&NL.glob6(NL.ifByName(d('R1'),'Gi0/1')).some(x=>NL.fmt6(x.a)==='2001:db8:acad:1::1')&&NL.glob6(NL.ifByName(d('CORE'),'Gi1/0/20')).some(x=>NL.fmt6(x.a)==='2001:db8:acad:1::2')],
+  ['CORE has a default IPv6 route ::/0 to R1',()=>NL.routes6(d('CORE')).some(r=>r.type==='S'&&r.len===0&&r.ifc.name==='Gi1/0/20')],
+  ['R1 has a route back to the school prefix through CORE',()=>{const r=NL.lookup6(d('R1'),NL.parse6('2001:db8:acad:10::5'));return !!r&&r.type==='S'&&r.ifc.name==='Gi0/1'}],
+  ['STAFF-PC1 pings 2001:db8:acad:1::1 (R1)',()=>F('ping6:STAFF-PC1>R1')]],
+ hints:['On R1: ipv6 unicast-routing → interface g0/1 → ipv6 address 2001:db8:acad:1::1/64. On CORE: interface g1/0/20 → ipv6 address 2001:db8:acad:1::2/64','On CORE: ipv6 route ::/0 2001:db8:acad:1::1','On R1: ipv6 route 2001:db8:acad::/48 2001:db8:acad:1::2. Then on STAFF-PC1: ping 2001:db8:acad:1::1. show ipv6 route on both checks it.']},
 {id:'sandbox',title:'Free play',lvl:'Sandbox',who:'You',story:'The whole office network works. Break it, rebuild it, trace packets, try your own designs.',setup(){},goals:[],hints:['Try: traceroute 8.8.8.8 from a staff PC, then watch the packets in the map view (M).']}
 ];
 // Guide arrow: which device each goal happens at. A function gets {carry:'DEVICE the held cable starts at'}.
@@ -205,7 +221,7 @@ const GO={m1:[c=>c.carry==='RECEPTION'?'ASW2':'RECEPTION','RECEPTION','RECEPTION
  m2:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m3:['ASW1','ASW1','GUEST-KIOSK','GUEST-KIOSK'],m4:['R1','R1','R1','STAFF-PC1'],
  m5:['STAFF-PC2','SRV-DNS','STAFF-PC2'],m6:['AP1','LAPTOP','LAPTOP'],m7:['CORE','CORE','CORE','GUEST-KIOSK'],
  m8:[c=>c.carry==='CORE'?'ASW2':'CORE','ASW2','RECEPTION','RECEPTION'],
- m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],m12:['R1','R1','CORE','STAFF-PC1'],m13:[c=>c.carry==='R1'?'ASW2':'R1','R1','R1','RECEPTION'],m14:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW1','CORE','RECEPTION'],m16:['CORE','CORE','STAFF-PC1','SRV-DNS'],m17:['R1','FW1','ISP-ONT'],m18:['CORE','CORE','R1','CORE'],m15:[c=>c.carry==='CORE'?'ASW1':'CORE','ASW1','CORE','STAFF-PC1'],
+ m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],m12:['R1','R1','CORE','STAFF-PC1'],m13:[c=>c.carry==='R1'?'ASW2':'R1','R1','R1','RECEPTION'],m14:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW1','CORE','RECEPTION'],m19:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m20:['R1','CORE','R1','STAFF-PC1'],m16:['CORE','CORE','STAFF-PC1','SRV-DNS'],m17:['R1','FW1','ISP-ONT'],m18:['CORE','CORE','R1','CORE'],m15:[c=>c.carry==='CORE'?'ASW1':'CORE','ASW1','CORE','STAFF-PC1'],
  m11:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW2','RECEPTION']};
 // a port-security violation means the kiosk must prove it works again afterwards
 NL.on(t=>{if(t==='psviol')delete NL.S.flags['http:GUEST-KIOSK:example.com'];if(t==='hsrp')delete NL.S.flags['http:STAFF-PC1:example.com']});

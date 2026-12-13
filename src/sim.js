@@ -11,7 +11,7 @@ const same=(a,b,m)=>net(a,m)===net(b,m);
 const isPrivate=ip=>(ip>>>24)===10||(ip>>>20)===(172<<4|1)||(ip>>>16)===(192<<8|168);
 let macSeq=0x1a2b00;
 const mkMac=()=>{macSeq+=7;const h=('000000'+macSeq.toString(16)).slice(-6);return '00:1e:'+h.slice(0,2)+':'+h.slice(2,4)+':'+h.slice(4)+':'+((macSeq*13)&255).toString(16).padStart(2,'0')};
-const clone=o=>JSON.parse(JSON.stringify(o));
+const clone=o=>typeof structuredClone==="function"?structuredClone(o):JSON.parse(JSON.stringify(o));
 
 const S={devs:[],links:[],ev:[],vis:[],log:[],cap:[],now:0,hop:.38,speed:1,flags:{},waiters:new Map(),seq:1,listeners:[]};
 const emit=(type,data)=>{if(type==='links'||type==='cfg'||type==='reset')S.stpDirty=true;for(const f of S.listeners)try{f(type,data)}catch(e){console.warn(e)}};
@@ -39,7 +39,7 @@ function mkIf(dev,name,kind){const f={dev,name,kind,mac:mkMac(),ip:0,mask:0,admi
  if(dev.type==='router'||dev.type==='switch'||dev.type==='l3switch')f.admin=dev.type!=='router';
  return f}
 function mkDev(type,name,o={}){const M=MODELS[type];const d={id:o.id||name,type,name,model:M.model,ifs:[],arp:new Map(),mact:new Map(),routes:[],vlans:new Map([[1,'default']]),svis:new Map(),
- pools:[],excl:[],acls:{},nat:{over:false,list:null,ifc:null,statics:[],table:new Map(),port:20000},ipRouting:type==='router'||type==='l3switch'||type==='isp',
+ pools:[],excl:[],acls:{},nd:new Map(),pend6:[],r6:[],v6route:false,gw6:null,nat:{over:false,list:null,ifc:null,statics:[],table:new Map(),port:20000},ipRouting:type==='router'||type==='l3switch'||type==='isp',
  gw:0,dns:0,dhcp:false,pending:[],svc:{},fw:null,wifi:null,saved:true,pos:o.pos||null,label:o.label||'',sess:null,
  domain:'',rsa:false,users:{},enSecret:'',vty:{login:null,transport:'all',pass:''},ospf:null,nbrs:[],subs:new Map(),stp:{on:true,prio:32768,mode:'pvst'},bmac:''};
  for(const[n,k]of M.ifs())d.ifs.push(mkIf(d,n,k));
@@ -92,7 +92,8 @@ function disconnect(f){const L=f&&f.link;if(!L)return;L.a.link=null;L.b.link=nul
  stpRun();emit('links')}
 function flushMac(f){const d=f.dev;for(const[k,v]of d.mact)if(v.ifc===f)d.mact.delete(k)}
 function onLinkChange(f){const d=f.dev;if(isHostT(d.type)&&d.dhcp&&(f.name==='eth0'||f.name==='wlan0')&&linkUp(f))later(1.2,()=>dhcpStart(d,f));
- if(d.type==='router'&&f.dhcpc&&linkUp(f))later(1.2,()=>dhcpStart(d,f))}
+ if(d.type==='router'&&f.dhcpc&&linkUp(f))later(1.2,()=>dhcpStart(d,f));
+ if(isHostT(d.type)&&linkUp(f))later(.8,()=>sendRS(d,f))}
 
 /* ---------- events/time ---------- */
 function later(dt,fn){const t=S.now+dt;let i=S.ev.length;while(i>0&&S.ev[i-1].t>t)i--;S.ev.splice(i,0,{t,fn})}
@@ -102,10 +103,11 @@ function tick(dt){const end=S.now+dt*S.speed;while(S.ev.length&&S.ev[0].t<=end){
  for(const d of S.devs)if(d.pending.length)d.pending=d.pending.filter(p=>{if(p.dl<S.now){log(d,p.ifc,'drop',`ARP for ${n2ip(p.nh)} timed out, packet dropped`,p.pkt,true);return false}return true});
  const keep=[];for(const v of S.vis)if(v.t1>S.now-.05)keep.push(v);S.vis=keep;
  if(Math.floor(S.now/2)!==Math.floor((S.now-dt*S.speed)/2))ospfWatch();
- if(Math.floor(S.now)!==Math.floor(S.now-dt*S.speed))hsrpWatch()}
+ if(Math.floor(S.now)!==Math.floor(S.now-dt*S.speed)){hsrpWatch();v6Watch()}
+ for(const d of S.devs)if(d.pend6.length)d.pend6=d.pend6.filter(q=>{if(q.dl<S.now){log(d,q.ifc,'drop',`Neighbor discovery for ${fmt6(q.nh)} failed, packet dropped`,{ip6:q.pkt},true);return false}return true})}
 
 /* ---------- logging ---------- */
-function summary(fr){if(fr.arp)return fr.arp.op==='req'?`ARP who has ${n2ip(fr.arp.tpa)}? tell ${n2ip(fr.arp.spa)}`:`ARP ${n2ip(fr.arp.spa)} is at ${fr.arp.sha}`;
+function summary(fr){if(fr.ip6)return sum6(fr.ip6);if(fr.arp)return fr.arp.op==='req'?`ARP who has ${n2ip(fr.arp.tpa)}? tell ${n2ip(fr.arp.spa)}`:`ARP ${n2ip(fr.arp.spa)} is at ${fr.arp.sha}`;
  const p=fr.ip||fr;if(!p||p.src===undefined)return 'frame';const s=n2ip(p.src),t=n2ip(p.dst);
  if(p.icmp){const ty={0:'Echo reply',8:'Echo request',11:'Time exceeded',3:'Unreachable'}[p.icmp.type];return `ICMP ${ty} ${s} → ${t}`}
  if(p.dhcp)return `DHCP ${p.dhcp.op.toUpperCase()} ${p.dhcp.yiaddr?n2ip(p.dhcp.yiaddr):''}`.trim();
@@ -114,7 +116,7 @@ function summary(fr){if(fr.arp)return fr.arp.op==='req'?`ARP who has ${n2ip(fr.a
  if(p.vty)return p.vty.ans?`${p.vty.kind.toUpperCase()} ${p.vty.ok?'accept':'refused'} ${s} → ${t}`:`${p.vty.kind.toUpperCase()} connect ${s} → ${t}:${p.dport}`;
  if(p.rst)return `TCP RST ${s} → ${t}`;
  return `IP ${s} → ${t}`}
-function proto(fr){if(fr.arp)return 'arp';const p=fr.ip;if(!p)return 'eth';if(p.icmp)return 'icmp';if(p.dhcp)return 'dhcp';if(p.dns)return 'dns';if(p.http)return 'http';if(p.vty)return 'ssh';return 'ip'}
+function proto(fr){if(fr.ip6)return /^(ns|na|rs|ra)$/.test(fr.ip6.icmp6.type)?'arp':'icmp';if(fr.arp)return 'arp';const p=fr.ip;if(!p)return 'eth';if(p.icmp)return 'icmp';if(p.dhcp)return 'dhcp';if(p.dns)return 'dns';if(p.http)return 'http';if(p.vty)return 'ssh';return 'ip'}
 function log(d,f,kind,text,fr,drop){S.log.push({t:S.now,dev:d.name,ifc:f?f.name:'',kind,text,fr:fr?clone(fr):null,drop:!!drop});if(S.log.length>400)S.log.splice(0,S.log.length-400);emit('log')}
 
 /* ---------- transmit ---------- */
@@ -144,7 +146,7 @@ function l2rx(d,f,fr){
  if(fr.src!==BC)d.mact.set(v+'|'+fr.src,{ifc:f,t:S.now});
  delete fr.vlan;const s=d.svis.get(v);
  const toV=s&&hActive(s)&&fr.dst===vmac(s);
- if(s&&s.ip&&s.admin&&(fr.dst===s.mac||fr.dst===BC||toV))l3rx(d,s,fr);
+ if(s&&(s.ip||s.v6&&s.v6.length)&&s.admin&&(fr.dst===s.mac||fr.dst===BC||toV))l3rx(d,s,fr);
  if(s&&(fr.dst===s.mac||toV))return;
  l2out(d,v,fr,f)}
 function psCheck(d,f,fr){const P=f.ps;if(P.macs.some(m=>m.mac===fr.src))return true;
@@ -205,6 +207,7 @@ function stpRun(){S.stpDirty=false;ecRun();const sws=S.devs.filter(d=>stpDev(d))
 
 /* ---------- firewall (transparent bridge) ---------- */
 function fwRx(d,f,fr){const out=d.ifs.find(x=>x!==f);
+ if(fr.ip6){log(d,f,'drop',`${d.name} passes IPv4 only in this lab: IPv6 packet dropped`,fr,true);return}
  if(fr.ip&&d.fw.on){const dir=f.name==='inside'?'out':'in';const r=fwMatch(d,fr.ip,dir);
   if(r==='deny'){log(d,f,'drop',`Firewall blocked ${summary(fr)}`,fr,true);d.fw.hits=(d.fw.hits||0)+1;return}}
  xmit(out,fr)}
@@ -222,6 +225,7 @@ const vmac=f=>'00:00:0c:07:ac:'+(f.hsrp.grp&255).toString(16).padStart(2,'0');
 const hActive=f=>!!f.hsrp&&f.hsrpState==='Active';
 function l3rx(d,f,fr){
  if(fr.dst!==f.mac&&fr.dst!==BC&&!(hActive(f)&&fr.dst===vmac(f)))return;
+ if(fr.ip6)return v6rx(d,f,fr);
  if(fr.arp){const a=fr.arp;
   if(a.op==='req'&&a.spa===a.tpa){if(d.arp.has(a.spa))d.arp.set(a.spa,{mac:a.sha,ifc:f,t:S.now});return}
   if(a.op==='req'&&hActive(f)&&a.tpa===f.hsrp.vip){sendFrame(d,f,{src:vmac(f),dst:a.sha,arp:{op:'rep',spa:f.hsrp.vip,sha:vmac(f),tpa:a.spa,tha:a.sha}});d.arp.set(a.spa,{mac:a.sha,ifc:f,t:S.now});return}
@@ -435,6 +439,71 @@ async function vtyOpen(d,ip,kind){const id=S.seq++;const src=srcFor(d,ip);if(!sr
  ipOut(d,{src,dst:ip,ttl:64,sport:40000+(id%9000),dport:kind==='ssh'?22:23,vty:{id,kind}});const a=await wait('vty'+id,1+60*S.hop);
  if(!a)return{err:'timeout'};const t=S.devs.find(x=>l3ifs(x).some(f=>f.ip===ip));return{...a,dev:t}}
 
+/* ---------- IPv6: addresses, SLAAC, neighbor discovery, static routing ---------- */
+const ALL6=(1n<<128n)-1n;
+function parse6(s){s=String(s||'').trim().toLowerCase();if(!s.includes(':'))return null;s=s.replace(/%.*$/,'');const dc=s.split('::');if(dc.length>2)return null;
+ const g=x=>x?x.split(':'):[];const h=g(dc[0]),t=dc.length===2?g(dc[1]):[];if(dc.length===1&&h.length!==8)return null;if(h.length+t.length>(dc.length===2?7:8))return null;
+ const all=[...h,...Array(8-h.length-t.length).fill('0'),...t];let n=0n;for(const x of all){if(!/^[0-9a-f]{1,4}$/.test(x))return null;n=(n<<16n)|BigInt(parseInt(x,16))}return n}
+function fmt6(n){const g=[];for(let i=7;i>=0;i--)g.push(Number((n>>BigInt(i*16))&0xffffn).toString(16));let bs=-1,bl=0;
+ for(let i=0;i<8;){if(g[i]==='0'){let j=i;while(j<8&&g[j]==='0')j++;if(j-i>bl&&j-i>1){bs=i;bl=j-i}i=j}else i++}
+ if(bs<0)return g.join(':');return g.slice(0,bs).join(':')+'::'+g.slice(bs+bl).join(':')}
+function parse6p(s){const m=String(s||'').match(/^([0-9a-fA-F:]+)\/(\d{1,3})$/);if(!m||+m[2]>128)return null;const a=parse6(m[1]);return a===null?null:{a,len:+m[2]}}
+const mask6=l=>l<=0?0n:ALL6^((1n<<BigInt(128-l))-1n);
+const net6=(a,l)=>a&mask6(l);
+function eui64(mac){const b=mac.split(':').map(x=>parseInt(x,16));b[0]^=2;const e=[...b.slice(0,3),0xff,0xfe,...b.slice(3)];let n=0n;for(const x of e)n=(n<<8n)|BigInt(x);return n}
+const llOf=f=>(0xfe80n<<112n)|eui64(f.mac);
+const isLL=a=>(a>>118n)===(0xfe80n>>6n);
+const ALLNODES=parse6('ff02::1'),ALLRTR=parse6('ff02::2');
+const v6on=f=>isHostT(f.dev.type)?f.kind!=='wifi'||!!f.link:!!(f.v6en||f.v6&&f.v6.length);
+function addrs6(f){if(!f||!v6on(f))return[];const L=[{a:llOf(f),len:64,ll:true}];for(const x of f.v6||[])L.push(x);if(f.slaac)L.push(f.slaac);return L}
+const glob6=f=>addrs6(f).filter(x=>!x.ll);
+const isMine6=(d,a)=>l3ifs(d).some(f=>addrs6(f).some(x=>x.a===a));
+function sum6(p){const c=p.icmp6,s=fmt6(p.src),t=fmt6(p.dst);
+ return{echo:`ICMPv6 Echo request ${s} → ${t}`,reply:`ICMPv6 Echo reply ${s} → ${t}`,ns:`NDP Neighbor Solicitation: who has ${fmt6(c.target||0n)}?`,na:`NDP Neighbor Advertisement: ${fmt6(c.target||0n)} is here`,
+  rs:`NDP Router Solicitation from ${s}`,ra:`NDP Router Advertisement from ${s}`+(c.prefixes&&c.prefixes.length?`: prefix ${c.prefixes.map(x=>fmt6(x.p)+'/'+x.len).join(', ')}`:''),
+  unreach:`ICMPv6 Destination unreachable ${s} → ${t}`,timex:`ICMPv6 Time exceeded ${s} → ${t}`}[c.type]||`IPv6 ${s} → ${t}`}
+function routes6(d){const r=[];
+ for(const f of l3ifs(d)){if(!ifUp(f))continue;for(const x of glob6(f)){const p=net6(x.a,x.len);if(!r.some(z=>z.type==='C'&&z.p===p&&z.len===x.len))r.push({p,len:x.len,ifc:f,type:'C'});r.push({p:x.a,len:128,ifc:f,type:'L'})}}
+ for(const s of d.r6){let ifc=s.ifName?l3ifs(d).find(f=>f.name===s.ifName):null;if(!ifc&&s.via!==undefined&&!isLL(s.via)){const c=r.find(z=>z.type==='C'&&net6(s.via,z.len)===z.p);ifc=c&&c.ifc}
+  if(ifc&&ifUp(ifc))r.push({p:s.p,len:s.len,via:s.via,ifc,type:'S'})}
+ if(!d.v6route&&d.gw6&&ifUp(d.gw6.ifc))r.push({p:0n,len:0,via:d.gw6.a,ifc:d.gw6.ifc,type:'ND'});
+ return r}
+function lookup6(d,dst){let b=null;for(const r of routes6(d)){if(r.type==='L')continue;if(net6(dst,r.len)!==r.p)continue;if(!b||r.len>b.len)b=r}return b}
+function src6For(d,dst,ifc){if(isLL(dst)&&ifc)return llOf(ifc);const r=lookup6(d,dst);if(!r)return null;const G=glob6(r.ifc);return(G.find(x=>net6(x.a,x.len)===net6(dst,x.len))||G[0]||{a:llOf(r.ifc)}).a}
+function send6(d,f,p,mac){sendFrame(d,f,{src:f.mac,dst:mac||BC,ip6:p})}
+function out6(d,p,inF){const r=lookup6(d,p.dst);
+ if(!r){log(d,inF||null,'drop',`${d.name}: no IPv6 route to ${fmt6(p.dst)}, packet dropped`,{ip6:p},true);if(inF)err6(d,inF,p,'unreach');return false}
+ if(p.src===undefined||p.src===null)p.src=src6For(d,p.dst)||llOf(r.ifc);
+ const nh=r.via!==undefined?r.via:p.dst;const e=d.nd.get(nh);if(e&&e.ifc===r.ifc){send6(d,r.ifc,p,e.mac);return true}
+ const already=d.pend6.some(q=>q.nh===nh);d.pend6.push({nh,ifc:r.ifc,pkt:p,dl:S.now+1+10*S.hop});
+ if(!already){const src=glob6(r.ifc).find(x=>net6(x.a,x.len)===net6(nh,x.len));send6(d,r.ifc,{src:src?src.a:llOf(r.ifc),dst:(parse6('ff02::1:ff00:0')|(nh&0xffffffn)),hl:255,icmp6:{type:'ns',target:nh}})}return true}
+function err6(d,inF,p,type){if(p.icmp6&&p.icmp6.type!=='echo')return;const src=(glob6(inF)[0]||{a:llOf(inF)}).a;out6(d,{src,dst:p.src,hl:64,icmp6:{type,orig:p.icmp6?{id:p.icmp6.id,seq:p.icmp6.seq}:null}})}
+function v6rx(d,f,fr){const p=fr.ip6,c=p.icmp6||{};if(!v6on(f))return;
+ if(c.type==='ns'){if(addrs6(f).some(x=>x.a===c.target)){if(!isLL(p.src)||true)d.nd.set(p.src,{mac:fr.src,ifc:f,t:S.now});flush6(d,p.src);send6(d,f,{src:c.target,dst:p.src,hl:255,icmp6:{type:'na',target:c.target}},fr.src)}return}
+ if(c.type==='na'){d.nd.set(c.target,{mac:fr.src,ifc:f,t:S.now});flush6(d,c.target);return}
+ if(c.type==='rs'){if(d.v6route&&glob6(f).length)sendRA(d,f);return}
+ if(c.type==='ra'){if(d.v6route||!isHostT(d.type))return;d.nd.set(p.src,{mac:fr.src,ifc:f,t:S.now});const old=d.gw6;d.gw6={a:p.src,ifc:f};
+  const px=(c.prefixes||[]).find(x=>x.len===64);if(px){const a=px.p|eui64(f.mac);if(!f.slaac||f.slaac.a!==a){f.slaac={a,len:64,auto:true};S.flags['slaac:'+d.name]=true;log(d,f,'link',`SLAAC: ${d.name} built ${fmt6(a)}/64 from the router's prefix and its own MAC (EUI-64)`);emit('cfg',d)}}
+  else if(!px&&f.slaac&&!(c.prefixes||[]).length){f.slaac=null;emit('cfg',d)}
+  if(!old||old.a!==p.src)emit('cfg',d);return}
+ if(p.dst===ALLNODES||isMine6(d,p.dst))return local6(d,f,p);
+ if(d.v6route){p.hl=(p.hl||64)-1;if(p.hl<=0){log(d,f,'drop',`IPv6 hop limit expired at ${d.name}`,fr,true);return err6(d,f,p,'timex')}return out6(d,p,f)}}
+function flush6(d,a){const keep=[];for(const q of d.pend6){const e=d.nd.get(q.nh);if(q.nh===a&&e){send6(d,q.ifc,q.pkt,e.mac)}else keep.push(q)}d.pend6=keep}
+function local6(d,f,p){const c=p.icmp6;
+ if(c.type==='echo'){out6(d,{src:p.dst===ALLNODES?llOf(f):p.dst,dst:p.src,hl:64,icmp6:{type:'reply',id:c.id,seq:c.seq}});return}
+ if(c.type==='reply'){wake('icmp6'+c.id+'.'+c.seq,{type:'reply',from:p.src,hl:p.hl});return}
+ if((c.type==='unreach'||c.type==='timex')&&c.orig){wake('icmp6'+c.orig.id+'.'+c.orig.seq,{type:c.type,from:p.src,hl:p.hl})}}
+function sendRS(d,f){if(!linkUp(f)||!v6on(f))return;send6(d,f,{src:llOf(f),dst:ALLRTR,hl:255,icmp6:{type:'rs'}})}
+function sendRA(d,f){const P=glob6(f).filter(x=>x.len===64&&!x.auto).map(x=>({p:net6(x.a,64),len:64}));send6(d,f,{src:llOf(f),dst:ALLNODES,hl:255,icmp6:{type:'ra',prefixes:P}})}
+const raSig=new Map();
+function v6Watch(){for(const d of S.devs){if(!d.v6route)continue;for(const f of l3ifs(d)){if(!ifUp(f)||!glob6(f).length){raSig.delete(f);continue}
+ const sig=glob6(f).map(x=>fmt6(x.a)+'/'+x.len).join(',');const o=raSig.get(f);if(!o||o.sig!==sig||S.now-o.t>30){raSig.set(f,{sig,t:S.now});sendRA(d,f)}}}}
+async function ping6(d,dst,o={}){const id=S.seq++&0xffff,seq=o.seq||1;
+ if(!lookup6(d,dst))return{err:'noroute'};const ok=out6(d,{src:null,dst,hl:o.hl||64,icmp6:{type:'echo',id,seq}});if(!ok)return{err:'noroute'};
+ const t0=S.now;const r=await wait('icmp6'+id+'.'+seq,o.timeout||(1+32*S.hop));if(!r)return{err:'timeout'};
+ if(r.type==='reply'){const t=S.devs.find(x=>isMine6(x,dst));S.flags['ping6:'+d.name+'>'+(t?t.name:fmt6(dst))]=true}
+ return{type:r.type,from:r.from,hl:r.hl,rtt:Math.max(1,Math.round((S.now-t0)*1000/Math.max(1,S.speed)/4))}}
+
 /* ---------- Wi-Fi ---------- */
 function wifiJoin(lap,ssid,pass){const w=lap.ifs.find(f=>f.kind==='wifi');if(!w)return 'No Wi-Fi adapter.';
  if(w.link)disconnect(w);lap.wcfg.ssid=ssid;lap.wcfg.pass=pass;
@@ -447,9 +516,9 @@ function wifiJoin(lap,ssid,pass){const w=lap.ifs.find(f=>f.kind==='wifi');if(!w)
  log(lap,w,'link',`${lap.name} joined Wi-Fi "${ssid}" on ${ap.name}`);onLinkChange(w);emit('links');return null}
 function scan(){return S.devs.filter(d=>d.type==='ap'&&d.wifi.on&&d.wifi.ssid).map(d=>({ssid:d.wifi.ssid,secure:!!d.wifi.pass,ap:d.name}))}
 
-function reset(){ospfSeen=new Map();hsrpAct.clear();S.devs=[];S.links=[];S.ev=[];S.vis=[];S.log=[];S.cap=[];S.now=0;S.flags={};S.waiters.clear();emit('reset')}
+function reset(){ospfSeen=new Map();hsrpAct.clear();raSig.clear();S.devs=[];S.links=[];S.ev=[];S.vis=[];S.log=[];S.cap=[];S.now=0;S.flags={};S.waiters.clear();emit('reset')}
 
 return{S,BC,ip2n,n2ip,len2mask,mask2len,validMask,same,net,isPrivate,mkDev,dev,ifByName,normIf,svi,l3ifs,ifUp,linkUp,peer,carries,connect,disconnect,
- tick,later,log,summary,vtyOpen,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
+ tick,later,log,summary,vtyOpen,parse6,parse6p,fmt6,net6,eui64,llOf,isLL,addrs6,glob6,routes6,lookup6,ping6,sendRS,v6Watch,isMine6,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
  on:f=>S.listeners.push(f),emit}
 })();
