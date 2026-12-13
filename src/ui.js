@@ -250,7 +250,7 @@ function fwTab(d,B){const F=d.fw;B.innerHTML=`<div class="form"><label class="tl
  $('#fwf').onsubmit=e=>{e.preventDefault();const r={action:$('#r_a').value,dir:$('#r_d').value,proto:$('#r_p').value,src:$('#r_s').value.trim()||'any',dst:$('#r_t').value.trim()||'any',port:+$('#r_o').value||0};F.rules.push(r);renderPanel()}}
 
 /* ---------- map ---------- */
-const MAPPOS={'ISP-ONT':[500,95],FW1:[500,165],R1:[500,235],CORE:[500,320],'SRV-DNS':[760,290],'SRV-WEB':[800,370],ASW1:[300,430],ASW2:[760,450],'STAFF-PC1':[70,565],'STAFF-PC2':[192,565],'STAFF-PC3':[314,565],'GUEST-KIOSK':[436,565],AP1:[540,460],LAPTOP:[580,570],RECEPTION:[720,570],PRINTER:[850,570]};
+const MAPPOS={'ISP-ONT':[500,95],FW1:[500,165],R1:[500,235],CORE:[500,320],'SRV-DNS':[760,290],'SRV-WEB':[800,370],ASW1:[300,430],ASW2:[760,450],'STAFF-PC1':[70,565],'STAFF-PC2':[192,565],'STAFF-PC3':[314,565],'GUEST-KIOSK':[436,565],AP1:[540,460],LAPTOP:[580,570],RECEPTION:[720,570],PRINTER:[850,570],'SPARE-PC':[120,480]};
 function toggleMap(v){st.mapOpen=v===undefined?!st.mapOpen:v;if(st.mapOpen&&document.pointerLockElement)document.exitPointerLock();$('#map').hidden=!st.mapOpen;if(st.mapOpen)drawMapStatic()}
 function drawMapStatic(){const pos=id=>MAPPOS[id]||[50,50];let s=`<defs><filter id="gl"><feGaussianBlur stdDeviation="2.5"/></filter></defs><g class="cloud"><ellipse cx="500" cy="30" rx="86" ry="24"/><text x="500" y="35">Internet</text></g><line class="lk wan" x1="500" y1="54" x2="500" y2="80"/>`;
  for(const L of S.links){const a=pos(L.a.dev.id),b=pos(L.b.dev.id);const up=NL.linkUp(L.a)&&NL.linkUp(L.b);s+=`<line class="lk ${L.kind} ${up?'':'down'}" x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}"/>`;

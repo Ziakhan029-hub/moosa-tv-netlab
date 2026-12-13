@@ -39,7 +39,7 @@ function mkIf(dev,name,kind){const f={dev,name,kind,mac:mkMac(),ip:0,mask:0,admi
  if(dev.type==='router'||dev.type==='switch'||dev.type==='l3switch')f.admin=dev.type!=='router';
  return f}
 function mkDev(type,name,o={}){const M=MODELS[type];const d={id:o.id||name,type,name,model:M.model,ifs:[],arp:new Map(),mact:new Map(),routes:[],vlans:new Map([[1,'default']]),svis:new Map(),
- pools:[],excl:[],acls:{},nd:new Map(),pend6:[],r6:[],v6route:false,gw6:null,nat:{over:false,list:null,ifc:null,statics:[],table:new Map(),port:20000},ipRouting:type==='router'||type==='l3switch'||type==='isp',
+ pools:[],excl:[],acls:{},snoop:{on:false,vlans:[],binds:new Map(),drops:0},dai:{vlans:[],drops:0},nd:new Map(),pend6:[],r6:[],v6route:false,gw6:null,nat:{over:false,list:null,ifc:null,statics:[],table:new Map(),port:20000},ipRouting:type==='router'||type==='l3switch'||type==='isp',
  gw:0,dns:0,dhcp:false,pending:[],svc:{},fw:null,wifi:null,saved:true,pos:o.pos||null,label:o.label||'',sess:null,
  domain:'',rsa:false,users:{},enSecret:'',vty:{login:null,transport:'all',pass:''},ospf:null,nbrs:[],subs:new Map(),stp:{on:true,prio:32768,mode:'pvst'},bmac:''};
  for(const[n,k]of M.ifs())d.ifs.push(mkIf(d,n,k));
@@ -144,11 +144,23 @@ function l2rx(d,f,fr){
  if(!d.vlans.has(v)){if(sw.mode==='access')log(d,f,'drop',`${d.name}: VLAN ${v} does not exist, so port ${f.name} is inactive`,fr,true);return}
  if(f.ps&&f.ps.on&&sw.mode==='access'&&fr.src!==BC&&!psCheck(d,f,fr))return;
  if(fr.src!==BC)d.mact.set(v+'|'+fr.src,{ifc:f,t:S.now});
+ if(fr.ip&&fr.ip.dhcp&&d.snoop.on&&d.snoop.vlans.includes(v)&&!snoopOk(d,f,v,fr))return;
+ if(fr.arp&&d.dai.vlans.includes(v)&&!f.arpTrust&&!daiOk(d,f,v,fr))return;
  delete fr.vlan;const s=d.svis.get(v);
  const toV=s&&hActive(s)&&fr.dst===vmac(s);
  if(s&&(s.ip||s.v6&&s.v6.length)&&s.admin&&(fr.dst===s.mac||fr.dst===BC||toV))l3rx(d,s,fr);
  if(s&&(fr.dst===s.mac||toV))return;
  l2out(d,v,fr,f)}
+const vlRange=t=>{const o=[];for(const x of String(t).split(',')){const m=x.trim().match(/^(\d+)(?:-(\d+))?$/);if(!m)return null;for(let i=+m[1];i<=+(m[2]||m[1]);i++)o.push(i)}return o};
+function snoopOk(d,f,v,fr){const m=fr.ip.dhcp,srv=m.op==='offer'||m.op==='ack'||m.op==='nak';
+ if(srv&&!f.dhcpTrust){d.snoop.drops++;S.flags['snoopdrop:'+d.name]=true;log(d,f,'drop',`%DHCP_SNOOPING-5-DHCP_SNOOPING_UNTRUSTED_PORT: DHCP_SNOOPING drop message on untrusted port ${f.name}, message type: DHCP${m.op.toUpperCase()}, MAC sa: ${fr.src}`,fr,true);emit('flags');return false}
+ if(m.op==='ack'){const e=d.mact.get(v+'|'+m.chaddr);if(e&&!e.ifc.dhcpTrust){d.snoop.binds.set(m.chaddr,{ip:m.yiaddr,vlan:v,ifc:e.ifc.name,t:S.now});emit('cfg',d)}}
+ return true}
+function daiOk(d,f,v,fr){const a=fr.arp;const b=d.snoop.on&&d.snoop.vlans.includes(v)?d.snoop.binds.get(a.sha):null;
+ if(b&&b.ip===a.spa&&b.vlan===v&&b.ifc===f.name)return true;
+ d.dai.drops++;S.flags['daidrop:'+d.name]=true;log(d,f,'drop',`%SW_DAI-4-DHCP_SNOOPING_DENY: 1 Invalid ARPs (${a.op==='req'?'Req':'Res'}) on ${f.name}, vlan ${v}.([${a.sha}/${n2ip(a.spa)}] no matching DHCP snooping binding)`,fr,true);emit('flags');return false}
+function arpAttack(d){if(!d.attack||!linkUp(d.ifs[0]))return;const f=d.ifs[0],gw=d.attack.spoof;
+ sendFrame(d,f,{src:f.mac,dst:BC,arp:{op:'rep',spa:gw,sha:f.mac,tpa:gw,tha:BC}});later(1.5,()=>arpAttack(d))}
 function psCheck(d,f,fr){const P=f.ps;if(P.macs.some(m=>m.mac===fr.src))return true;
  if(P.macs.length<P.max){P.macs.push({mac:fr.src,sticky:P.sticky});log(d,f,'link',`Port security on ${f.name} learned ${fr.src}${P.sticky?' (sticky)':''}`);emit('cfg',d);return true}
  P.count++;P.last=fr.src;S.flags['psviol:'+d.name+':'+f.name]=true;
@@ -250,6 +262,7 @@ function l3rx(d,f,fr){
  if(d.nat.over&&f.nat==='outside'&&p.dst===f.ip){const k=natKey(p,true);const e=d.nat.table.get(k);
   if(e){p.dst=e.ip;if(p.icmp)p.icmp.id=e.id;else p.dport=e.port;e.t=S.now;return forward(d,f,p,fr)}}
  if(isMine(d,p.dst)||p.dst===0xffffffff)return local(d,f,p);
+ if(d.attack){d.attack.got=(d.attack.got||0)+1;S.flags['mitm:'+d.name]=true;log(d,f,'drop',`${d.name} captured a packet meant for the gateway: ${summary(fr)} (ARP spoofing / man-in-the-middle)`,fr,true);return}
  if(d.type==='isp')return ispRx(d,f,p);
  if(d.ipRouting)return forward(d,f,p,fr);
  }
@@ -368,6 +381,7 @@ function dhcpServe(d,f,p){const m=p.dhcp;if(m.op!=='discover'&&m.op!=='request')
  if(!ip){const used=new Set(Object.values(pool.leases));const lo=pool.start?pool.start:pool.net+1;const hi=pool.end?pool.end:((pool.net|~pool.mask)>>>0)-1;
   for(let a=lo;a<=hi;a++){if(used.has(a)||a===pool.gw||l3ifs(d).some(x=>x.ip===a)||excluded(d,a))continue;ip=a;break}
   if(!ip){log(d,f,'drop','DHCP pool '+(pool.name||'')+' is exhausted');return true}}
+ if(m.op==='request'&&m.sid&&m.sid!==(f.ip||0)&&!(m.giaddr&&m.sid===f.ip))return true;
  const op=m.op==='discover'?'offer':m.op==='request'?'ack':null;if(!op)return true;
  if(op==='ack'){pool.leases[m.chaddr]=ip;pool.hosts=pool.hosts||{};pool.hosts[m.chaddr]=m.host||''}
  const msg={op,xid:m.xid,chaddr:m.chaddr,yiaddr:ip,mask:pool.mask,gw:pool.gw||0,dns:pool.dns||0,server:f.ip||0,giaddr:m.giaddr||0,relayed:!!m.giaddr};
@@ -377,7 +391,7 @@ function dhcpServe(d,f,p){const m=p.dhcp;if(m.op!=='discover'&&m.op!=='request')
 function excluded(d,a){for(const e of d.excl)if(a>=e[0]&&a<=e[1])return true;if(d.svc.dhcp)for(const e of(d.svc.dhcp.excl||[]))if(a>=e[0]&&a<=e[1])return true;return false}
 function dhcpStart(d,f){f=f||d.ifs[0];if(!linkUp(f))return;
  const xid=(Math.random()*1e9)|0;d.dhcpState={xid,ifc:f,t:S.now,phase:'discover'};
- if(d.type!=='router'){f.ip=0;f.mask=0;d.gw=0;if(d.dhcp)d.dns=0}
+ if(d.type!=='router'){f.ip=0;f.mask=0;d.gw=0;d.arp.clear();if(d.dhcp)d.dns=0}
  log(d,f,'dhcp',`${d.name} ${f.name}: DHCP DISCOVER (looking for a server)`);
  sendFrame(d,f,{src:f.mac,dst:BC,ip:{src:0,dst:0xffffffff,ttl:64,sport:68,dport:67,dhcp:{op:'discover',xid,chaddr:f.mac,host:d.name}}});
  later(2+36*S.hop,()=>{if(d.dhcpState&&d.dhcpState.xid===xid&&d.dhcpState.phase!=='bound'){
@@ -385,10 +399,10 @@ function dhcpStart(d,f){f=f||d.ifs[0];if(!linkUp(f))return;
   d.dhcpState.phase='failed';log(d,f,'drop',`${d.name}: no DHCP server answered${isHostT(d.type)?', using APIPA '+n2ip(f.ip):''}`,null,true);emit('dhcp',d)}})}
 function dhcpClient(d,f,p){const m=p.dhcp,st=d.dhcpState;if(!st||m.xid!==st.xid||m.chaddr!==f.mac)return;
  if(m.op==='offer'&&st.phase==='discover'){st.phase='request';
-  sendFrame(d,f,{src:f.mac,dst:BC,ip:{src:0,dst:0xffffffff,ttl:64,sport:68,dport:67,dhcp:{op:'request',xid:st.xid,chaddr:f.mac,req:m.yiaddr,host:d.name}}})}
+  sendFrame(d,f,{src:f.mac,dst:BC,ip:{src:0,dst:0xffffffff,ttl:64,sport:68,dport:67,dhcp:{op:'request',xid:st.xid,chaddr:f.mac,req:m.yiaddr,sid:m.server,host:d.name}}})}
  else if(m.op==='ack'&&st.phase==='request'){st.phase='bound';f.ip=m.yiaddr;f.mask=m.mask;
   if(d.type==='router'){if(m.gw&&!d.routes.some(r=>r.net===0&&r.mask===0))d.routes.push({net:0,mask:0,via:m.gw,dhcp:true})}else{d.gw=m.gw;d.dns=m.dns}
-  log(d,f,'dhcp',`${d.name} got ${n2ip(m.yiaddr)}/${mask2len(m.mask)} from DHCP`);emit('dhcp',d);S.flags['dhcp:'+d.name]=true}}
+  d.dhcpSrv=m.server;log(d,f,'dhcp',`${d.name} got ${n2ip(m.yiaddr)}/${mask2len(m.mask)} from DHCP server ${n2ip(m.server)}`);emit('dhcp',d);S.flags['dhcp:'+d.name]=true}}
 
 /* ---------- DNS ---------- */
 function dnsServe(d,p){const q=p.dns.q.toLowerCase().replace(/\.$/,'');const s=d.svc.dns;let a=null;
@@ -519,6 +533,6 @@ function scan(){return S.devs.filter(d=>d.type==='ap'&&d.wifi.on&&d.wifi.ssid).m
 function reset(){ospfSeen=new Map();hsrpAct.clear();raSig.clear();S.devs=[];S.links=[];S.ev=[];S.vis=[];S.log=[];S.cap=[];S.now=0;S.flags={};S.waiters.clear();emit('reset')}
 
 return{S,BC,ip2n,n2ip,len2mask,mask2len,validMask,same,net,isPrivate,mkDev,dev,ifByName,normIf,svi,l3ifs,ifUp,linkUp,peer,carries,connect,disconnect,
- tick,later,log,summary,vtyOpen,parse6,parse6p,fmt6,net6,eui64,llOf,isLL,addrs6,glob6,routes6,lookup6,ping6,sendRS,v6Watch,isMine6,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
+ tick,later,log,summary,vtyOpen,arpAttack,vlRange,parse6,parse6p,fmt6,net6,eui64,llOf,isLL,addrs6,glob6,routes6,lookup6,ping6,sendRS,v6Watch,isMine6,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
  on:f=>S.listeners.push(f),emit}
 })();

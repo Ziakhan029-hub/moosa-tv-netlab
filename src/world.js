@@ -191,7 +191,7 @@ function build(){GFX.atlasReset();B=new GFX.Builder();DV={};PORTS=[];COLL=[];LED
  /* ---- office ---- */
  // staff desks
  [['STAFF-PC1',13],['STAFF-PC2',16],['STAFF-PC3',19]].forEach(([n,x])=>{const T=desk(x,13.6,'+z');monitor(T,0,-.18,D(n));chair(x,14.55,'-z');tower(D(n),x+.95,14.0,'+z')});
- desk(21.8,13.6,'+z');chair(21.8,14.55,'-z');
+ {const T=desk(21.8,13.6,'+z');monitor(T,0,-.18,D('SPARE-PC'));chair(21.8,14.55,'-z');tower(D('SPARE-PC'),22.75,14.0,'+z')}
  // reception counter (faces +z/south side is visitor side; staff side at z<3.4)
  {const T=TF([24.5,0,3.6],'-z');lbox(T,-1.2,0,-.35,1.2,1.08,.35,MT.wood);lbox(T,-1.25,1.08,-.4,1.25,1.12,.4,MT.desk);lbox(T,-1.2,.72,.35,1.2,.75,.9,MT.desk);
   const a=T.w(-1.25,0,-.4),b=T.w(1.25,0,.9);coll(a[0],a[2],b[0],b[2]);monitor(TF([24.5,0,3.6],'-z'),.3,.62,D('RECEPTION'));tower(D('RECEPTION'),25.95,2.55,'-x');chair(24.5,2.35,'+z');

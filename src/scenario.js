@@ -12,7 +12,7 @@ function build(){NL.reset();const D=NL.mkDev;
  const r1=D('router','R1');const core=D('l3switch','CORE');const a1=D('switch','ASW1');const a2=D('switch','ASW2');
  const dh=D('server','SRV-DNS');const web=D('server','SRV-WEB');
  const p1=D('pc','STAFF-PC1'),p2=D('pc','STAFF-PC2'),p3=D('pc','STAFF-PC3'),rec=D('pc','RECEPTION'),gpc=D('pc','GUEST-KIOSK');
- const pr=D('printer','PRINTER');const ap=D('ap','AP1');const lap=D('laptop','LAPTOP');
+ const pr=D('printer','PRINTER');D('pc','SPARE-PC',{label:'Spare PC (unplugged)'});const ap=D('ap','AP1');const lap=D('laptop','LAPTOP');
  // R1
  const g0=NL.ifByName(r1,'Gi0/0'),g1=NL.ifByName(r1,'Gi0/1');
  setIp(g0,'203.0.113.2',30);g0.admin=true;g0.nat='outside';g0.desc='To FW1 / ISP';
@@ -214,6 +214,27 @@ const MISSIONS=[
   ['R1 has a route back to the school prefix through CORE',()=>{const r=NL.lookup6(d('R1'),NL.parse6('2001:db8:acad:10::5'));return !!r&&r.type==='S'&&r.ifc.name==='Gi0/1'}],
   ['STAFF-PC1 pings 2001:db8:acad:1::1 (R1)',()=>F('ping6:STAFF-PC1>R1')]],
  hints:['On R1: ipv6 unicast-routing → interface g0/1 → ipv6 address 2001:db8:acad:1::1/64. On CORE: interface g1/0/20 → ipv6 address 2001:db8:acad:1::2/64','On CORE: ipv6 route ::/0 2001:db8:acad:1::1','On R1: ipv6 route 2001:db8:acad::/48 2001:db8:acad:1::2. Then on STAFF-PC1: ping 2001:db8:acad:1::1. show ipv6 route on both checks it.']},
+{id:'m21',title:'The mystery DHCP server',lvl:'DHCP snooping',who:'Staff office',
+ story:'Someone plugged the old spare PC back in at the empty desk. It still runs a home DHCP service, and it answers faster than the real server. STAFF-PC2 just renewed and now has a strange address and no Internet. Find the culprit, then make ASW1 accept DHCP offers only from its uplink.',
+ setup(){const sp=d('SPARE-PC'),f=sp.ifs[0];f.ip=NL.ip2n('10.0.10.66');f.mask=NL.len2mask(24);sp.gw=0;sp.dhcp=false;
+  sp.svc.dhcp={on:true,excl:[],pools:[{name:'HOME',net:NL.ip2n('10.0.10.0'),mask:NL.len2mask(24),gw:NL.ip2n('10.0.10.66'),dns:NL.ip2n('10.0.10.66'),start:NL.ip2n('10.0.10.200'),end:NL.ip2n('10.0.10.220')}]};
+  NL.connect(f,NL.ifByName(d('ASW1'),'Fa0/4'),'cu');NL.later(.3,()=>NL.dhcpStart(d('STAFF-PC2')))},
+ goals:[['On STAFF-PC2 run ipconfig /all: which DHCP server gave the address?',()=>F('cmd:STAFF-PC2:ipconfig')],
+  ['On ASW1 turn on DHCP snooping for VLAN 10',()=>d('ASW1').snoop.on&&d('ASW1').snoop.vlans.includes(10)],
+  ['Trust only the uplink Gi0/1 (not the spare PC port Fa0/4)',()=>NL.ifByName(d('ASW1'),'Gi0/1').dhcpTrust&&!NL.ifByName(d('ASW1'),'Fa0/4').dhcpTrust],
+  ['STAFF-PC2 renews from the real server (10.0.99.10) and opens http://example.com',()=>NL.n2ip(d('STAFF-PC2').dhcpSrv||0)==='10.0.99.10'&&inNet('STAFF-PC2','10.0.10.1')&&F('http:STAFF-PC2:example.com')]],
+ hints:['STAFF-PC2 → ipconfig /all. The DHCP Server line shows 10.0.10.66, which is not SRV-DNS (10.0.99.10). The packet capture shows two OFFERs.','On ASW1: conf t → ip dhcp snooping → ip dhcp snooping vlan 10','interface g0/1 → ip dhcp snooping trust. Then on STAFF-PC2: ipconfig /renew, and curl http://example.com. show ip dhcp snooping binding lists the lease.']},
+{id:'m22',title:'Someone is pretending to be the gateway',lvl:'Dynamic ARP Inspection',who:'Staff office',
+ story:'Staff say the Internet stopped for STAFF-PC1. The spare PC is back on Fa0/4 with a static address, and it keeps shouting "10.0.10.1 is at my MAC" (ARP spoofing). The PCs believe it and send their traffic to it. DHCP snooping is already on, so ASW1 knows which address belongs on which port: use it to check every ARP.',
+ setup(){const a=d('ASW1');a.snoop.on=true;a.snoop.vlans=[10];NL.ifByName(a,'Gi0/1').dhcpTrust=true;
+  for(const n of['STAFF-PC1','STAFF-PC2','STAFF-PC3']){const h=d(n),f=h.ifs[0],o=NL.peer(f);if(f.ip&&o)a.snoop.binds.set(f.mac,{ip:f.ip,vlan:10,ifc:o.name,t:0})}
+  const sp=d('SPARE-PC'),f=sp.ifs[0];f.ip=NL.ip2n('10.0.10.66');f.mask=NL.len2mask(24);sp.gw=0;sp.dhcp=false;sp.attack={spoof:NL.ip2n('10.0.10.1')};
+  NL.connect(f,NL.ifByName(a,'Fa0/4'),'cu');NL.later(.5,()=>NL.arpAttack(sp))},
+ goals:[['On STAFF-PC1 run arp -a: whose MAC does 10.0.10.1 have?',()=>F('cmd:STAFF-PC1:arp')],
+  ['On ASW1 turn on ARP inspection for VLAN 10',()=>d('ASW1').dai.vlans.includes(10)],
+  ['Trust ARP on the uplink Gi0/1 (the real gateway answers from there)',()=>NL.ifByName(d('ASW1'),'Gi0/1').arpTrust&&!NL.ifByName(d('ASW1'),'Fa0/4').arpTrust],
+  ['The fake ARPs are dropped and STAFF-PC1 opens http://example.com',()=>d('ASW1').dai.drops>0&&F('http:STAFF-PC1:example.com')]],
+ hints:['STAFF-PC1 → arp -a. Compare the MAC of 10.0.10.1 with SPARE-PC → Ports. The capture shows ARP replies from SPARE-PC every second.','On ASW1: conf t → ip arp inspection vlan 10. Watch the log: %SW_DAI drops start at once.','interface g0/1 → ip arp inspection trust. Then on STAFF-PC1: arp -d (clears the poisoned entry) and curl http://example.com. show ip arp inspection counts the drops.']},
 {id:'sandbox',title:'Free play',lvl:'Sandbox',who:'You',story:'The whole office network works. Break it, rebuild it, trace packets, try your own designs.',setup(){},goals:[],hints:['Try: traceroute 8.8.8.8 from a staff PC, then watch the packets in the map view (M).']}
 ];
 // Guide arrow: which device each goal happens at. A function gets {carry:'DEVICE the held cable starts at'}.
@@ -221,7 +242,7 @@ const GO={m1:[c=>c.carry==='RECEPTION'?'ASW2':'RECEPTION','RECEPTION','RECEPTION
  m2:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m3:['ASW1','ASW1','GUEST-KIOSK','GUEST-KIOSK'],m4:['R1','R1','R1','STAFF-PC1'],
  m5:['STAFF-PC2','SRV-DNS','STAFF-PC2'],m6:['AP1','LAPTOP','LAPTOP'],m7:['CORE','CORE','CORE','GUEST-KIOSK'],
  m8:[c=>c.carry==='CORE'?'ASW2':'CORE','ASW2','RECEPTION','RECEPTION'],
- m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],m12:['R1','R1','CORE','STAFF-PC1'],m13:[c=>c.carry==='R1'?'ASW2':'R1','R1','R1','RECEPTION'],m14:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW1','CORE','RECEPTION'],m19:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m20:['R1','CORE','R1','STAFF-PC1'],m16:['CORE','CORE','STAFF-PC1','SRV-DNS'],m17:['R1','FW1','ISP-ONT'],m18:['CORE','CORE','R1','CORE'],m15:[c=>c.carry==='CORE'?'ASW1':'CORE','ASW1','CORE','STAFF-PC1'],
+ m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],m12:['R1','R1','CORE','STAFF-PC1'],m13:[c=>c.carry==='R1'?'ASW2':'R1','R1','R1','RECEPTION'],m14:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW1','CORE','RECEPTION'],m21:['STAFF-PC2','ASW1','ASW1','STAFF-PC2'],m22:['STAFF-PC1','ASW1','ASW1','STAFF-PC1'],m19:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m20:['R1','CORE','R1','STAFF-PC1'],m16:['CORE','CORE','STAFF-PC1','SRV-DNS'],m17:['R1','FW1','ISP-ONT'],m18:['CORE','CORE','R1','CORE'],m15:[c=>c.carry==='CORE'?'ASW1':'CORE','ASW1','CORE','STAFF-PC1'],
  m11:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW2','RECEPTION']};
 // a port-security violation means the kiosk must prove it works again afterwards
 NL.on(t=>{if(t==='psviol')delete NL.S.flags['http:GUEST-KIOSK:example.com'];if(t==='hsrp')delete NL.S.flags['http:STAFF-PC1:example.com']});

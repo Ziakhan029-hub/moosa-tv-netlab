@@ -335,7 +335,7 @@ function mkIf(dev,name,kind){const f={dev,name,kind,mac:mkMac(),ip:0,mask:0,admi
  if(dev.type==='router'||dev.type==='switch'||dev.type==='l3switch')f.admin=dev.type!=='router';
  return f}
 function mkDev(type,name,o={}){const M=MODELS[type];const d={id:o.id||name,type,name,model:M.model,ifs:[],arp:new Map(),mact:new Map(),routes:[],vlans:new Map([[1,'default']]),svis:new Map(),
- pools:[],excl:[],acls:{},nd:new Map(),pend6:[],r6:[],v6route:false,gw6:null,nat:{over:false,list:null,ifc:null,statics:[],table:new Map(),port:20000},ipRouting:type==='router'||type==='l3switch'||type==='isp',
+ pools:[],excl:[],acls:{},snoop:{on:false,vlans:[],binds:new Map(),drops:0},dai:{vlans:[],drops:0},nd:new Map(),pend6:[],r6:[],v6route:false,gw6:null,nat:{over:false,list:null,ifc:null,statics:[],table:new Map(),port:20000},ipRouting:type==='router'||type==='l3switch'||type==='isp',
  gw:0,dns:0,dhcp:false,pending:[],svc:{},fw:null,wifi:null,saved:true,pos:o.pos||null,label:o.label||'',sess:null,
  domain:'',rsa:false,users:{},enSecret:'',vty:{login:null,transport:'all',pass:''},ospf:null,nbrs:[],subs:new Map(),stp:{on:true,prio:32768,mode:'pvst'},bmac:''};
  for(const[n,k]of M.ifs())d.ifs.push(mkIf(d,n,k));
@@ -440,11 +440,23 @@ function l2rx(d,f,fr){
  if(!d.vlans.has(v)){if(sw.mode==='access')log(d,f,'drop',`${d.name}: VLAN ${v} does not exist, so port ${f.name} is inactive`,fr,true);return}
  if(f.ps&&f.ps.on&&sw.mode==='access'&&fr.src!==BC&&!psCheck(d,f,fr))return;
  if(fr.src!==BC)d.mact.set(v+'|'+fr.src,{ifc:f,t:S.now});
+ if(fr.ip&&fr.ip.dhcp&&d.snoop.on&&d.snoop.vlans.includes(v)&&!snoopOk(d,f,v,fr))return;
+ if(fr.arp&&d.dai.vlans.includes(v)&&!f.arpTrust&&!daiOk(d,f,v,fr))return;
  delete fr.vlan;const s=d.svis.get(v);
  const toV=s&&hActive(s)&&fr.dst===vmac(s);
  if(s&&(s.ip||s.v6&&s.v6.length)&&s.admin&&(fr.dst===s.mac||fr.dst===BC||toV))l3rx(d,s,fr);
  if(s&&(fr.dst===s.mac||toV))return;
  l2out(d,v,fr,f)}
+const vlRange=t=>{const o=[];for(const x of String(t).split(',')){const m=x.trim().match(/^(\d+)(?:-(\d+))?$/);if(!m)return null;for(let i=+m[1];i<=+(m[2]||m[1]);i++)o.push(i)}return o};
+function snoopOk(d,f,v,fr){const m=fr.ip.dhcp,srv=m.op==='offer'||m.op==='ack'||m.op==='nak';
+ if(srv&&!f.dhcpTrust){d.snoop.drops++;S.flags['snoopdrop:'+d.name]=true;log(d,f,'drop',`%DHCP_SNOOPING-5-DHCP_SNOOPING_UNTRUSTED_PORT: DHCP_SNOOPING drop message on untrusted port ${f.name}, message type: DHCP${m.op.toUpperCase()}, MAC sa: ${fr.src}`,fr,true);emit('flags');return false}
+ if(m.op==='ack'){const e=d.mact.get(v+'|'+m.chaddr);if(e&&!e.ifc.dhcpTrust){d.snoop.binds.set(m.chaddr,{ip:m.yiaddr,vlan:v,ifc:e.ifc.name,t:S.now});emit('cfg',d)}}
+ return true}
+function daiOk(d,f,v,fr){const a=fr.arp;const b=d.snoop.on&&d.snoop.vlans.includes(v)?d.snoop.binds.get(a.sha):null;
+ if(b&&b.ip===a.spa&&b.vlan===v&&b.ifc===f.name)return true;
+ d.dai.drops++;S.flags['daidrop:'+d.name]=true;log(d,f,'drop',`%SW_DAI-4-DHCP_SNOOPING_DENY: 1 Invalid ARPs (${a.op==='req'?'Req':'Res'}) on ${f.name}, vlan ${v}.([${a.sha}/${n2ip(a.spa)}] no matching DHCP snooping binding)`,fr,true);emit('flags');return false}
+function arpAttack(d){if(!d.attack||!linkUp(d.ifs[0]))return;const f=d.ifs[0],gw=d.attack.spoof;
+ sendFrame(d,f,{src:f.mac,dst:BC,arp:{op:'rep',spa:gw,sha:f.mac,tpa:gw,tha:BC}});later(1.5,()=>arpAttack(d))}
 function psCheck(d,f,fr){const P=f.ps;if(P.macs.some(m=>m.mac===fr.src))return true;
  if(P.macs.length<P.max){P.macs.push({mac:fr.src,sticky:P.sticky});log(d,f,'link',`Port security on ${f.name} learned ${fr.src}${P.sticky?' (sticky)':''}`);emit('cfg',d);return true}
  P.count++;P.last=fr.src;S.flags['psviol:'+d.name+':'+f.name]=true;
@@ -546,6 +558,7 @@ function l3rx(d,f,fr){
  if(d.nat.over&&f.nat==='outside'&&p.dst===f.ip){const k=natKey(p,true);const e=d.nat.table.get(k);
   if(e){p.dst=e.ip;if(p.icmp)p.icmp.id=e.id;else p.dport=e.port;e.t=S.now;return forward(d,f,p,fr)}}
  if(isMine(d,p.dst)||p.dst===0xffffffff)return local(d,f,p);
+ if(d.attack){d.attack.got=(d.attack.got||0)+1;S.flags['mitm:'+d.name]=true;log(d,f,'drop',`${d.name} captured a packet meant for the gateway: ${summary(fr)} (ARP spoofing / man-in-the-middle)`,fr,true);return}
  if(d.type==='isp')return ispRx(d,f,p);
  if(d.ipRouting)return forward(d,f,p,fr);
  }
@@ -664,6 +677,7 @@ function dhcpServe(d,f,p){const m=p.dhcp;if(m.op!=='discover'&&m.op!=='request')
  if(!ip){const used=new Set(Object.values(pool.leases));const lo=pool.start?pool.start:pool.net+1;const hi=pool.end?pool.end:((pool.net|~pool.mask)>>>0)-1;
   for(let a=lo;a<=hi;a++){if(used.has(a)||a===pool.gw||l3ifs(d).some(x=>x.ip===a)||excluded(d,a))continue;ip=a;break}
   if(!ip){log(d,f,'drop','DHCP pool '+(pool.name||'')+' is exhausted');return true}}
+ if(m.op==='request'&&m.sid&&m.sid!==(f.ip||0)&&!(m.giaddr&&m.sid===f.ip))return true;
  const op=m.op==='discover'?'offer':m.op==='request'?'ack':null;if(!op)return true;
  if(op==='ack'){pool.leases[m.chaddr]=ip;pool.hosts=pool.hosts||{};pool.hosts[m.chaddr]=m.host||''}
  const msg={op,xid:m.xid,chaddr:m.chaddr,yiaddr:ip,mask:pool.mask,gw:pool.gw||0,dns:pool.dns||0,server:f.ip||0,giaddr:m.giaddr||0,relayed:!!m.giaddr};
@@ -673,7 +687,7 @@ function dhcpServe(d,f,p){const m=p.dhcp;if(m.op!=='discover'&&m.op!=='request')
 function excluded(d,a){for(const e of d.excl)if(a>=e[0]&&a<=e[1])return true;if(d.svc.dhcp)for(const e of(d.svc.dhcp.excl||[]))if(a>=e[0]&&a<=e[1])return true;return false}
 function dhcpStart(d,f){f=f||d.ifs[0];if(!linkUp(f))return;
  const xid=(Math.random()*1e9)|0;d.dhcpState={xid,ifc:f,t:S.now,phase:'discover'};
- if(d.type!=='router'){f.ip=0;f.mask=0;d.gw=0;if(d.dhcp)d.dns=0}
+ if(d.type!=='router'){f.ip=0;f.mask=0;d.gw=0;d.arp.clear();if(d.dhcp)d.dns=0}
  log(d,f,'dhcp',`${d.name} ${f.name}: DHCP DISCOVER (looking for a server)`);
  sendFrame(d,f,{src:f.mac,dst:BC,ip:{src:0,dst:0xffffffff,ttl:64,sport:68,dport:67,dhcp:{op:'discover',xid,chaddr:f.mac,host:d.name}}});
  later(2+36*S.hop,()=>{if(d.dhcpState&&d.dhcpState.xid===xid&&d.dhcpState.phase!=='bound'){
@@ -681,10 +695,10 @@ function dhcpStart(d,f){f=f||d.ifs[0];if(!linkUp(f))return;
   d.dhcpState.phase='failed';log(d,f,'drop',`${d.name}: no DHCP server answered${isHostT(d.type)?', using APIPA '+n2ip(f.ip):''}`,null,true);emit('dhcp',d)}})}
 function dhcpClient(d,f,p){const m=p.dhcp,st=d.dhcpState;if(!st||m.xid!==st.xid||m.chaddr!==f.mac)return;
  if(m.op==='offer'&&st.phase==='discover'){st.phase='request';
-  sendFrame(d,f,{src:f.mac,dst:BC,ip:{src:0,dst:0xffffffff,ttl:64,sport:68,dport:67,dhcp:{op:'request',xid:st.xid,chaddr:f.mac,req:m.yiaddr,host:d.name}}})}
+  sendFrame(d,f,{src:f.mac,dst:BC,ip:{src:0,dst:0xffffffff,ttl:64,sport:68,dport:67,dhcp:{op:'request',xid:st.xid,chaddr:f.mac,req:m.yiaddr,sid:m.server,host:d.name}}})}
  else if(m.op==='ack'&&st.phase==='request'){st.phase='bound';f.ip=m.yiaddr;f.mask=m.mask;
   if(d.type==='router'){if(m.gw&&!d.routes.some(r=>r.net===0&&r.mask===0))d.routes.push({net:0,mask:0,via:m.gw,dhcp:true})}else{d.gw=m.gw;d.dns=m.dns}
-  log(d,f,'dhcp',`${d.name} got ${n2ip(m.yiaddr)}/${mask2len(m.mask)} from DHCP`);emit('dhcp',d);S.flags['dhcp:'+d.name]=true}}
+  d.dhcpSrv=m.server;log(d,f,'dhcp',`${d.name} got ${n2ip(m.yiaddr)}/${mask2len(m.mask)} from DHCP server ${n2ip(m.server)}`);emit('dhcp',d);S.flags['dhcp:'+d.name]=true}}
 
 /* ---------- DNS ---------- */
 function dnsServe(d,p){const q=p.dns.q.toLowerCase().replace(/\.$/,'');const s=d.svc.dns;let a=null;
@@ -815,7 +829,7 @@ function scan(){return S.devs.filter(d=>d.type==='ap'&&d.wifi.on&&d.wifi.ssid).m
 function reset(){ospfSeen=new Map();hsrpAct.clear();raSig.clear();S.devs=[];S.links=[];S.ev=[];S.vis=[];S.log=[];S.cap=[];S.now=0;S.flags={};S.waiters.clear();emit('reset')}
 
 return{S,BC,ip2n,n2ip,len2mask,mask2len,validMask,same,net,isPrivate,mkDev,dev,ifByName,normIf,svi,l3ifs,ifUp,linkUp,peer,carries,connect,disconnect,
- tick,later,log,summary,vtyOpen,parse6,parse6p,fmt6,net6,eui64,llOf,isLL,addrs6,glob6,routes6,lookup6,ping6,sendRS,v6Watch,isMine6,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
+ tick,later,log,summary,vtyOpen,arpAttack,vlRange,parse6,parse6p,fmt6,net6,eui64,llOf,isLL,addrs6,glob6,routes6,lookup6,ping6,sendRS,v6Watch,isMine6,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
  on:f=>S.listeners.push(f),emit}
 })();
 
@@ -833,7 +847,7 @@ function build(){NL.reset();const D=NL.mkDev;
  const r1=D('router','R1');const core=D('l3switch','CORE');const a1=D('switch','ASW1');const a2=D('switch','ASW2');
  const dh=D('server','SRV-DNS');const web=D('server','SRV-WEB');
  const p1=D('pc','STAFF-PC1'),p2=D('pc','STAFF-PC2'),p3=D('pc','STAFF-PC3'),rec=D('pc','RECEPTION'),gpc=D('pc','GUEST-KIOSK');
- const pr=D('printer','PRINTER');const ap=D('ap','AP1');const lap=D('laptop','LAPTOP');
+ const pr=D('printer','PRINTER');D('pc','SPARE-PC',{label:'Spare PC (unplugged)'});const ap=D('ap','AP1');const lap=D('laptop','LAPTOP');
  // R1
  const g0=NL.ifByName(r1,'Gi0/0'),g1=NL.ifByName(r1,'Gi0/1');
  setIp(g0,'203.0.113.2',30);g0.admin=true;g0.nat='outside';g0.desc='To FW1 / ISP';
@@ -1035,6 +1049,27 @@ const MISSIONS=[
   ['R1 has a route back to the school prefix through CORE',()=>{const r=NL.lookup6(d('R1'),NL.parse6('2001:db8:acad:10::5'));return !!r&&r.type==='S'&&r.ifc.name==='Gi0/1'}],
   ['STAFF-PC1 pings 2001:db8:acad:1::1 (R1)',()=>F('ping6:STAFF-PC1>R1')]],
  hints:['On R1: ipv6 unicast-routing → interface g0/1 → ipv6 address 2001:db8:acad:1::1/64. On CORE: interface g1/0/20 → ipv6 address 2001:db8:acad:1::2/64','On CORE: ipv6 route ::/0 2001:db8:acad:1::1','On R1: ipv6 route 2001:db8:acad::/48 2001:db8:acad:1::2. Then on STAFF-PC1: ping 2001:db8:acad:1::1. show ipv6 route on both checks it.']},
+{id:'m21',title:'The mystery DHCP server',lvl:'DHCP snooping',who:'Staff office',
+ story:'Someone plugged the old spare PC back in at the empty desk. It still runs a home DHCP service, and it answers faster than the real server. STAFF-PC2 just renewed and now has a strange address and no Internet. Find the culprit, then make ASW1 accept DHCP offers only from its uplink.',
+ setup(){const sp=d('SPARE-PC'),f=sp.ifs[0];f.ip=NL.ip2n('10.0.10.66');f.mask=NL.len2mask(24);sp.gw=0;sp.dhcp=false;
+  sp.svc.dhcp={on:true,excl:[],pools:[{name:'HOME',net:NL.ip2n('10.0.10.0'),mask:NL.len2mask(24),gw:NL.ip2n('10.0.10.66'),dns:NL.ip2n('10.0.10.66'),start:NL.ip2n('10.0.10.200'),end:NL.ip2n('10.0.10.220')}]};
+  NL.connect(f,NL.ifByName(d('ASW1'),'Fa0/4'),'cu');NL.later(.3,()=>NL.dhcpStart(d('STAFF-PC2')))},
+ goals:[['On STAFF-PC2 run ipconfig /all: which DHCP server gave the address?',()=>F('cmd:STAFF-PC2:ipconfig')],
+  ['On ASW1 turn on DHCP snooping for VLAN 10',()=>d('ASW1').snoop.on&&d('ASW1').snoop.vlans.includes(10)],
+  ['Trust only the uplink Gi0/1 (not the spare PC port Fa0/4)',()=>NL.ifByName(d('ASW1'),'Gi0/1').dhcpTrust&&!NL.ifByName(d('ASW1'),'Fa0/4').dhcpTrust],
+  ['STAFF-PC2 renews from the real server (10.0.99.10) and opens http://example.com',()=>NL.n2ip(d('STAFF-PC2').dhcpSrv||0)==='10.0.99.10'&&inNet('STAFF-PC2','10.0.10.1')&&F('http:STAFF-PC2:example.com')]],
+ hints:['STAFF-PC2 → ipconfig /all. The DHCP Server line shows 10.0.10.66, which is not SRV-DNS (10.0.99.10). The packet capture shows two OFFERs.','On ASW1: conf t → ip dhcp snooping → ip dhcp snooping vlan 10','interface g0/1 → ip dhcp snooping trust. Then on STAFF-PC2: ipconfig /renew, and curl http://example.com. show ip dhcp snooping binding lists the lease.']},
+{id:'m22',title:'Someone is pretending to be the gateway',lvl:'Dynamic ARP Inspection',who:'Staff office',
+ story:'Staff say the Internet stopped for STAFF-PC1. The spare PC is back on Fa0/4 with a static address, and it keeps shouting "10.0.10.1 is at my MAC" (ARP spoofing). The PCs believe it and send their traffic to it. DHCP snooping is already on, so ASW1 knows which address belongs on which port: use it to check every ARP.',
+ setup(){const a=d('ASW1');a.snoop.on=true;a.snoop.vlans=[10];NL.ifByName(a,'Gi0/1').dhcpTrust=true;
+  for(const n of['STAFF-PC1','STAFF-PC2','STAFF-PC3']){const h=d(n),f=h.ifs[0],o=NL.peer(f);if(f.ip&&o)a.snoop.binds.set(f.mac,{ip:f.ip,vlan:10,ifc:o.name,t:0})}
+  const sp=d('SPARE-PC'),f=sp.ifs[0];f.ip=NL.ip2n('10.0.10.66');f.mask=NL.len2mask(24);sp.gw=0;sp.dhcp=false;sp.attack={spoof:NL.ip2n('10.0.10.1')};
+  NL.connect(f,NL.ifByName(a,'Fa0/4'),'cu');NL.later(.5,()=>NL.arpAttack(sp))},
+ goals:[['On STAFF-PC1 run arp -a: whose MAC does 10.0.10.1 have?',()=>F('cmd:STAFF-PC1:arp')],
+  ['On ASW1 turn on ARP inspection for VLAN 10',()=>d('ASW1').dai.vlans.includes(10)],
+  ['Trust ARP on the uplink Gi0/1 (the real gateway answers from there)',()=>NL.ifByName(d('ASW1'),'Gi0/1').arpTrust&&!NL.ifByName(d('ASW1'),'Fa0/4').arpTrust],
+  ['The fake ARPs are dropped and STAFF-PC1 opens http://example.com',()=>d('ASW1').dai.drops>0&&F('http:STAFF-PC1:example.com')]],
+ hints:['STAFF-PC1 → arp -a. Compare the MAC of 10.0.10.1 with SPARE-PC → Ports. The capture shows ARP replies from SPARE-PC every second.','On ASW1: conf t → ip arp inspection vlan 10. Watch the log: %SW_DAI drops start at once.','interface g0/1 → ip arp inspection trust. Then on STAFF-PC1: arp -d (clears the poisoned entry) and curl http://example.com. show ip arp inspection counts the drops.']},
 {id:'sandbox',title:'Free play',lvl:'Sandbox',who:'You',story:'The whole office network works. Break it, rebuild it, trace packets, try your own designs.',setup(){},goals:[],hints:['Try: traceroute 8.8.8.8 from a staff PC, then watch the packets in the map view (M).']}
 ];
 // Guide arrow: which device each goal happens at. A function gets {carry:'DEVICE the held cable starts at'}.
@@ -1042,7 +1077,7 @@ const GO={m1:[c=>c.carry==='RECEPTION'?'ASW2':'RECEPTION','RECEPTION','RECEPTION
  m2:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m3:['ASW1','ASW1','GUEST-KIOSK','GUEST-KIOSK'],m4:['R1','R1','R1','STAFF-PC1'],
  m5:['STAFF-PC2','SRV-DNS','STAFF-PC2'],m6:['AP1','LAPTOP','LAPTOP'],m7:['CORE','CORE','CORE','GUEST-KIOSK'],
  m8:[c=>c.carry==='CORE'?'ASW2':'CORE','ASW2','RECEPTION','RECEPTION'],
- m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],m12:['R1','R1','CORE','STAFF-PC1'],m13:[c=>c.carry==='R1'?'ASW2':'R1','R1','R1','RECEPTION'],m14:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW1','CORE','RECEPTION'],m19:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m20:['R1','CORE','R1','STAFF-PC1'],m16:['CORE','CORE','STAFF-PC1','SRV-DNS'],m17:['R1','FW1','ISP-ONT'],m18:['CORE','CORE','R1','CORE'],m15:[c=>c.carry==='CORE'?'ASW1':'CORE','ASW1','CORE','STAFF-PC1'],
+ m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],m12:['R1','R1','CORE','STAFF-PC1'],m13:[c=>c.carry==='R1'?'ASW2':'R1','R1','R1','RECEPTION'],m14:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW1','CORE','RECEPTION'],m21:['STAFF-PC2','ASW1','ASW1','STAFF-PC2'],m22:['STAFF-PC1','ASW1','ASW1','STAFF-PC1'],m19:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m20:['R1','CORE','R1','STAFF-PC1'],m16:['CORE','CORE','STAFF-PC1','SRV-DNS'],m17:['R1','FW1','ISP-ONT'],m18:['CORE','CORE','R1','CORE'],m15:[c=>c.carry==='CORE'?'ASW1':'CORE','ASW1','CORE','STAFF-PC1'],
  m11:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW2','RECEPTION']};
 // a port-security violation means the kiosk must prove it works again afterwards
 NL.on(t=>{if(t==='psviol')delete NL.S.flags['http:GUEST-KIOSK:example.com'];if(t==='hsrp')delete NL.S.flags['http:STAFF-PC1:example.com']});
@@ -1345,6 +1380,27 @@ add(EX,'show ipv6 neighbors',(d,s,a,o)=>{let t='IPv6 Address                    
 async function iosPing6(d,t,o){const a=NL.parse6(t.trim().split(/\s+/)[0]);o(`Type escape sequence to abort.\nSending 5, 100-byte ICMP Echos to ${U6(a)}, timeout is 2 seconds:`);
  let ok=0;for(let i=1;i<=5;i++){const r=await NL.ping6(d,a,{seq:i});const c=r.err==='noroute'?'%':r.err?'.':r.type==='reply'?'!':r.type==='unreach'?'U':'.';if(c==='%'){o('% No valid route for destination');return}if(c==='!')ok++;o(c,'inline')}
  o(`\nSuccess rate is ${ok*20} percent (${ok}/5)`)}
+const swOnly=(d,o)=>{if(!NL.isSwitchT(d.type)||d.type==='ap'){o('% DHCP snooping and ARP inspection run on switches');return false}return true};
+const vlArg=(w,o)=>{const L=NL.vlRange(w);if(!L||!L.length){o('% Give VLANs like 10 or 10,20 or 10-20');return null}return L};
+add(CF,'ip dhcp snooping',(d,s,a,o)=>{if(!swOnly(d,o))return;d.snoop.on=true;NL.emit('cfg',d)},'Turn on DHCP snooping globally');
+add(CF,'no ip dhcp snooping',(d)=>{d.snoop.on=false;NL.emit('cfg',d)},'Turn off DHCP snooping');
+add(CF,'ip dhcp snooping vlan <word>',(d,s,a,o)=>{if(!swOnly(d,o))return;const L=vlArg(a[0],o);if(!L)return;d.snoop.vlans=[...new Set(d.snoop.vlans.concat(L))].sort((x,y)=>x-y);if(!d.snoop.on)o('% Note: snooping also needs the global command "ip dhcp snooping"');NL.emit('cfg',d)},'Snoop DHCP on these VLANs');
+add(CF,'no ip dhcp snooping vlan <word>',(d,s,a,o)=>{const L=vlArg(a[0],o);if(!L)return;d.snoop.vlans=d.snoop.vlans.filter(v=>!L.includes(v));NL.emit('cfg',d)},'Stop snooping on these VLANs');
+add(CF,'ip dhcp snooping information option',()=>{},'Insert option 82 (default)');
+add(CF,'no ip dhcp snooping information option',()=>{},'Do not insert option 82');
+add(CF,'ip arp inspection vlan <word>',(d,s,a,o)=>{if(!swOnly(d,o))return;const L=vlArg(a[0],o);if(!L)return;d.dai.vlans=[...new Set(d.dai.vlans.concat(L))].sort((x,y)=>x-y);if(!d.snoop.on||!L.every(v=>d.snoop.vlans.includes(v)))o('% Warning: ARP inspection checks the DHCP snooping bindings. Without snooping on these VLANs every untrusted ARP is dropped.');NL.emit('cfg',d)},'Dynamic ARP Inspection on these VLANs');
+add(CF,'no ip arp inspection vlan <word>',(d,s,a,o)=>{const L=vlArg(a[0],o);if(!L)return;d.dai.vlans=d.dai.vlans.filter(v=>!L.includes(v));NL.emit('cfg',d)},'Turn off ARP inspection');
+add(IF,'ip dhcp snooping trust',(d,s,a,o)=>each(s,f=>{if(!f.sw)return o(`% ${f.name} is not a switch port`);f.dhcpTrust=true;NL.emit('cfg',d)}),'DHCP servers may answer through this port');
+add(IF,'no ip dhcp snooping trust',(d,s)=>each(s,f=>{f.dhcpTrust=false;NL.emit('cfg',d)}),'Untrust this port');
+add(IF,'ip dhcp snooping limit rate <n>',()=>{},'Limit DHCP packets per second');
+add(IF,'ip arp inspection trust',(d,s,a,o)=>each(s,f=>{if(!f.sw)return o(`% ${f.name} is not a switch port`);f.arpTrust=true;NL.emit('cfg',d)}),'Do not inspect ARP on this port');
+add(IF,'no ip arp inspection trust',(d,s)=>each(s,f=>{f.arpTrust=false;NL.emit('cfg',d)}),'Inspect ARP on this port');
+add(EX,'show ip dhcp snooping binding',(d,s,a,o)=>{flag('cmd:'+d.name+':show snooping binding');let t='MacAddress          IpAddress        Lease(sec)  Type           VLAN  Interface\n------------------  ---------------  ----------  -------------  ----  --------------------\n';
+ for(const[m,b]of d.snoop.binds)t+=pad(m.toUpperCase(),20)+pad(N(b.ip),17)+pad(86400-Math.floor(NL.S.now-b.t),12)+pad('dhcp-snooping',15)+pad(b.vlan,6)+b.ifc+'\n';o(t+'Total number of bindings: '+d.snoop.binds.size)},'Who got which address on which port');
+add(EX,'show ip dhcp snooping',(d,s,a,o)=>{flag('cmd:'+d.name+':show snooping');let t=`Switch DHCP snooping is ${d.snoop.on?'enabled':'disabled'}\nDHCP snooping is configured on following VLANs:\n${d.snoop.vlans.join(',')||'none'}\nPackets dropped on untrusted ports: ${d.snoop.drops}\n\nInterface                  Trusted    Allow option    Rate limit (pps)\n-----------------------    -------    ------------    ----------------\n`;
+ for(const f of d.ifs)if(f.dhcpTrust)t+=pad(f.name,27)+pad('yes',11)+pad('yes',16)+'unlimited\n';o(t)},'Snooping state and trusted ports');
+add(EX,'show ip arp inspection',(d,s,a,o)=>{flag('cmd:'+d.name+':show arp inspection');let t=' Vlan     Configuration    Operation   ACL Match          Static ACL\n ----     -------------    ---------   ---------          ----------\n';
+ for(const v of d.dai.vlans)t+=' '+pad(v,9)+pad('Enabled',17)+pad('Active',12)+'\n';t+=`\n Dropped (no binding): ${d.dai.drops}\n\n Interface        Trust State\n ---------------  -----------\n`;for(const f of d.ifs)if(f.sw&&NL.linkUp(f))t+=' '+pad(f.name,17)+(f.arpTrust?'Trusted':'Untrusted')+'\n';o(t)},'ARP inspection state and drops');
 function showStp(d){if(d.type!=='switch'&&d.type!=='l3switch')return '% Not a switch';NL.stpRun();if(!d.stp.on)return 'Spanning tree instance(s) for vlan 1 does not exist.';const r=d.rootDev||d;
  let t=`VLAN0001\n  Spanning tree enabled protocol ${d.stp.mode==='rapid-pvst'?'rstp':'ieee'}\n  Root ID    Priority    ${r.stp.prio+1}\n             Address     ${NL.bmac(r)}\n`+(r===d?'             This bridge is the root\n':`             Cost        ${d.rootCost}\n             Port        ${d.rootPort?d.rootPort.name:'-'} (${r.name})\n`)+
  `\n  Bridge ID  Priority    ${d.stp.prio+1}  (priority ${d.stp.prio} sys-id-ext 1)\n             Address     ${NL.bmac(d)}\n\nInterface           Role Sts Cost      Prio.Nbr Type\n------------------- ---- --- --------- -------- --------------------------------\n`;
@@ -1362,6 +1418,7 @@ function runConf(d){const L=['Building configuration...','','Current configurati
  if(d.domain)L.push('ip domain-name '+d.domain);if(d.rsa)L.push('ip ssh version 2');if(d.domain||d.rsa||Object.keys(d.users||{}).length)L.push('!');
  if(d.type==='l3switch'&&d.ipRouting)L.push('ip routing','!');
  if(d.v6route)L.push('ipv6 unicast-routing','!');
+ if(d.snoop.vlans.length)L.push('ip dhcp snooping vlan '+d.snoop.vlans.join(','));if(d.snoop.on)L.push('ip dhcp snooping');if(d.dai.vlans.length)L.push('ip arp inspection vlan '+d.dai.vlans.join(','));
  for(const p of d.pools){L.push('ip dhcp pool '+p.name);if(p.mask)L.push(' network '+N(p.net)+' '+N(p.mask));if(p.gw)L.push(' default-router '+N(p.gw));if(p.dns)L.push(' dns-server '+N(p.dns));L.push('!')}
  if(NL.isSwitchT(d.type))for(const[v,n]of d.vlans)if(v!==1)L.push('vlan '+v,' name '+n,'!');
  if(d.type==='switch'||d.type==='l3switch'){if(d.stp.mode!=='pvst')L.push('spanning-tree mode '+d.stp.mode);if(!d.stp.on)L.push('no spanning-tree vlan 1');if(d.stp.prio!==32768)L.push('spanning-tree vlan 1 priority '+d.stp.prio);L.push('!')}
@@ -1371,6 +1428,7 @@ function runConf(d){const L=['Building configuration...','','Current configurati
   if(f.ps&&f.ps.on){L.push(' switchport port-security');if(f.ps.max!==1)L.push(' switchport port-security maximum '+f.ps.max);if(f.ps.viol!=='shutdown')L.push(' switchport port-security violation '+f.ps.viol);if(f.ps.sticky)L.push(' switchport port-security mac-address sticky');
    for(const m of f.ps.macs)if(m.sticky||m.static)L.push(' switchport port-security mac-address '+(m.sticky?'sticky ':'')+m.mac)}
   if(f.hsrp&&f.hsrp.vip){L.push(` standby ${f.hsrp.grp} ip ${N(f.hsrp.vip)}`);if(f.hsrp.prio!==100)L.push(` standby ${f.hsrp.grp} priority ${f.hsrp.prio}`);if(f.hsrp.preempt)L.push(` standby ${f.hsrp.grp} preempt`)}
+  if(f.dhcpTrust)L.push(' ip dhcp snooping trust');if(f.arpTrust)L.push(' ip arp inspection trust');
   if(f.v6en&&!(f.v6||[]).length)L.push(' ipv6 enable');for(const x of f.v6||[])L.push(' ipv6 address '+(x.eui?U6(NL.net6(x.a,64))+'/64 eui-64':U6(x.a)+'/'+x.len));
   if(f.helper)L.push(' ip helper-address '+N(f.helper));if(f.nat)L.push(' ip nat '+f.nat);if(f.aclIn)L.push(' ip access-group '+f.aclIn+' in');if(f.aclOut)L.push(' ip access-group '+f.aclOut+' out');
   if(!f.admin)L.push(' shutdown');L.push('!')}
@@ -1417,7 +1475,7 @@ async function hostCmd(d,line,o){const t=line.trim().split(/\s+/);const c=(t[0]|
    for(const v of NL.glob6(x))s+=`   IPv6 Address. . . . . . . . . . . : ${NL.fmt6(v.a)}\n`;s+=`   Link-local IPv6 Address . . . . . : ${NL.fmt6(NL.llOf(x))}%${11+d.ifs.indexOf(x)}\n`;
    const g6=d.gw6&&d.gw6.ifc===x?NL.fmt6(d.gw6.a)+'%'+(11+d.ifs.indexOf(x)):'';
    s+=`   ${apipa?'Autoconfiguration IPv4 Address':'IPv4 Address. . . . . . . . . . .'} : ${x.ip?N(x.ip):'0.0.0.0'}\n   Subnet Mask . . . . . . . . . . . : ${N(x.mask)}\n   Default Gateway . . . . . . . . . : ${g6?g6+(d.gw?'\n                                       '+N(d.gw):''):d.gw?N(d.gw):''}\n`;
-   if(a==='/all')s+=`   DNS Servers . . . . . . . . . . . : ${d.dns?N(d.dns):''}\n`}return o(s)}
+   if(a==='/all'){if(d.dhcp&&d.dhcpSrv)s+=`   DHCP Server . . . . . . . . . . . : ${N(d.dhcpSrv)}\n`;s+=`   DNS Servers . . . . . . . . . . . : ${d.dns?N(d.dns):''}\n`}}return o(s)}
  if(c==='ping'){flagCmd();let n=4;const i=t.indexOf('-n');if(i>0){n=Math.min(20,+t[i+1]||4);t.splice(i,2)}if(t[1]==='-6')t.splice(1,1);
   const a6=NL.parse6(t[1]||'');if(a6!==null){const A=NL.fmt6(a6);o(`\nPinging ${A} with 32 bytes of data:`);let ok=0;
    for(let k=1;k<=n;k++){const r=await NL.ping6(d,a6,{seq:k});if(r.err==='noroute'){o('PING: transmit failed. General failure.');continue}if(r.err){o('Request timed out.');continue}
@@ -1433,7 +1491,7 @@ async function hostCmd(d,line,o){const t=line.trim().split(/\s+/);const c=(t[0]|
  if(c==='nslookup'){flagCmd();if(!t[1])return o('Usage: nslookup <name>');if(!d.dns)return o('*** Default servers are not available');o(`Server:  ${N(d.dns)}\n`);
   const r=await NL.resolve(d,t[1]);if(r.err){flag('nslookup-fail');return o(r.err==='nx'?`*** ${N(d.dns)} can't find ${t[1]}: Non-existent domain`:'DNS request timed out.\n    timeout was 2 seconds.')}
   return o(`Name:    ${t[1]}\nAddress:  ${N(r.ip)}`)}
- if(c==='arp'){if(!d.arp.size)return o('No ARP Entries Found.');let s=`\nInterface: ${N(f.ip)} --- 0x${f.name==='wlan0'?'c':'b'}\n  Internet Address      Physical Address      Type\n`;for(const[ip,e]of d.arp)s+='  '+pad(N(ip),22)+pad(e.mac.replace(/:/g,'-'),22)+'dynamic\n';return o(s)}
+ if(c==='arp'){flagCmd();if(/^-d$/i.test(t[1]||'')){d.arp.clear();return o('')}if(!d.arp.size)return o('No ARP Entries Found.');let s=`\nInterface: ${N(f.ip)} --- 0x${f.name==='wlan0'?'c':'b'}\n  Internet Address      Physical Address      Type\n`;for(const[ip,e]of d.arp)s+='  '+pad(N(ip),22)+pad(e.mac.replace(/:/g,'-'),22)+'dynamic\n';return o(s)}
  if(c==='curl'||c==='start'){if(!t[1])return o('Usage: curl <url>');const r=await NL.http(d,t[1]);if(r.err)return o(`curl: (${r.err==='nx'?6:7}) ${r.err==='nx'?'Could not resolve host':r.err==='refused'?'Connection refused':r.err==='nodns'?'No DNS server set':'Failed to connect: timed out'}`);
   return o(`<html><title>${r.title}</title>\n<body>${r.body}</body></html>`)}
  return o(`'${t[0]}' is not recognized as an internal or external command. Type help.`)}
@@ -1872,7 +1930,7 @@ function build(){GFX.atlasReset();B=new GFX.Builder();DV={};PORTS=[];COLL=[];LED
  /* ---- office ---- */
  // staff desks
  [['STAFF-PC1',13],['STAFF-PC2',16],['STAFF-PC3',19]].forEach(([n,x])=>{const T=desk(x,13.6,'+z');monitor(T,0,-.18,D(n));chair(x,14.55,'-z');tower(D(n),x+.95,14.0,'+z')});
- desk(21.8,13.6,'+z');chair(21.8,14.55,'-z');
+ {const T=desk(21.8,13.6,'+z');monitor(T,0,-.18,D('SPARE-PC'));chair(21.8,14.55,'-z');tower(D('SPARE-PC'),22.75,14.0,'+z')}
  // reception counter (faces +z/south side is visitor side; staff side at z<3.4)
  {const T=TF([24.5,0,3.6],'-z');lbox(T,-1.2,0,-.35,1.2,1.08,.35,MT.wood);lbox(T,-1.25,1.08,-.4,1.25,1.12,.4,MT.desk);lbox(T,-1.2,.72,.35,1.2,.75,.9,MT.desk);
   const a=T.w(-1.25,0,-.4),b=T.w(1.25,0,.9);coll(a[0],a[2],b[0],b[2]);monitor(TF([24.5,0,3.6],'-z'),.3,.62,D('RECEPTION'));tower(D('RECEPTION'),25.95,2.55,'-x');chair(24.5,2.35,'+z');
@@ -2239,7 +2297,7 @@ function fwTab(d,B){const F=d.fw;B.innerHTML=`<div class="form"><label class="tl
  $('#fwf').onsubmit=e=>{e.preventDefault();const r={action:$('#r_a').value,dir:$('#r_d').value,proto:$('#r_p').value,src:$('#r_s').value.trim()||'any',dst:$('#r_t').value.trim()||'any',port:+$('#r_o').value||0};F.rules.push(r);renderPanel()}}
 
 /* ---------- map ---------- */
-const MAPPOS={'ISP-ONT':[500,95],FW1:[500,165],R1:[500,235],CORE:[500,320],'SRV-DNS':[760,290],'SRV-WEB':[800,370],ASW1:[300,430],ASW2:[760,450],'STAFF-PC1':[70,565],'STAFF-PC2':[192,565],'STAFF-PC3':[314,565],'GUEST-KIOSK':[436,565],AP1:[540,460],LAPTOP:[580,570],RECEPTION:[720,570],PRINTER:[850,570]};
+const MAPPOS={'ISP-ONT':[500,95],FW1:[500,165],R1:[500,235],CORE:[500,320],'SRV-DNS':[760,290],'SRV-WEB':[800,370],ASW1:[300,430],ASW2:[760,450],'STAFF-PC1':[70,565],'STAFF-PC2':[192,565],'STAFF-PC3':[314,565],'GUEST-KIOSK':[436,565],AP1:[540,460],LAPTOP:[580,570],RECEPTION:[720,570],PRINTER:[850,570],'SPARE-PC':[120,480]};
 function toggleMap(v){st.mapOpen=v===undefined?!st.mapOpen:v;if(st.mapOpen&&document.pointerLockElement)document.exitPointerLock();$('#map').hidden=!st.mapOpen;if(st.mapOpen)drawMapStatic()}
 function drawMapStatic(){const pos=id=>MAPPOS[id]||[50,50];let s=`<defs><filter id="gl"><feGaussianBlur stdDeviation="2.5"/></filter></defs><g class="cloud"><ellipse cx="500" cy="30" rx="86" ry="24"/><text x="500" y="35">Internet</text></g><line class="lk wan" x1="500" y1="54" x2="500" y2="80"/>`;
  for(const L of S.links){const a=pos(L.a.dev.id),b=pos(L.b.dev.id);const up=NL.linkUp(L.a)&&NL.linkUp(L.b);s+=`<line class="lk ${L.kind} ${up?'':'down'}" x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}"/>`;

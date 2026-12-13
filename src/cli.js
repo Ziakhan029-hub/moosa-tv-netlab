@@ -294,6 +294,27 @@ add(EX,'show ipv6 neighbors',(d,s,a,o)=>{let t='IPv6 Address                    
 async function iosPing6(d,t,o){const a=NL.parse6(t.trim().split(/\s+/)[0]);o(`Type escape sequence to abort.\nSending 5, 100-byte ICMP Echos to ${U6(a)}, timeout is 2 seconds:`);
  let ok=0;for(let i=1;i<=5;i++){const r=await NL.ping6(d,a,{seq:i});const c=r.err==='noroute'?'%':r.err?'.':r.type==='reply'?'!':r.type==='unreach'?'U':'.';if(c==='%'){o('% No valid route for destination');return}if(c==='!')ok++;o(c,'inline')}
  o(`\nSuccess rate is ${ok*20} percent (${ok}/5)`)}
+const swOnly=(d,o)=>{if(!NL.isSwitchT(d.type)||d.type==='ap'){o('% DHCP snooping and ARP inspection run on switches');return false}return true};
+const vlArg=(w,o)=>{const L=NL.vlRange(w);if(!L||!L.length){o('% Give VLANs like 10 or 10,20 or 10-20');return null}return L};
+add(CF,'ip dhcp snooping',(d,s,a,o)=>{if(!swOnly(d,o))return;d.snoop.on=true;NL.emit('cfg',d)},'Turn on DHCP snooping globally');
+add(CF,'no ip dhcp snooping',(d)=>{d.snoop.on=false;NL.emit('cfg',d)},'Turn off DHCP snooping');
+add(CF,'ip dhcp snooping vlan <word>',(d,s,a,o)=>{if(!swOnly(d,o))return;const L=vlArg(a[0],o);if(!L)return;d.snoop.vlans=[...new Set(d.snoop.vlans.concat(L))].sort((x,y)=>x-y);if(!d.snoop.on)o('% Note: snooping also needs the global command "ip dhcp snooping"');NL.emit('cfg',d)},'Snoop DHCP on these VLANs');
+add(CF,'no ip dhcp snooping vlan <word>',(d,s,a,o)=>{const L=vlArg(a[0],o);if(!L)return;d.snoop.vlans=d.snoop.vlans.filter(v=>!L.includes(v));NL.emit('cfg',d)},'Stop snooping on these VLANs');
+add(CF,'ip dhcp snooping information option',()=>{},'Insert option 82 (default)');
+add(CF,'no ip dhcp snooping information option',()=>{},'Do not insert option 82');
+add(CF,'ip arp inspection vlan <word>',(d,s,a,o)=>{if(!swOnly(d,o))return;const L=vlArg(a[0],o);if(!L)return;d.dai.vlans=[...new Set(d.dai.vlans.concat(L))].sort((x,y)=>x-y);if(!d.snoop.on||!L.every(v=>d.snoop.vlans.includes(v)))o('% Warning: ARP inspection checks the DHCP snooping bindings. Without snooping on these VLANs every untrusted ARP is dropped.');NL.emit('cfg',d)},'Dynamic ARP Inspection on these VLANs');
+add(CF,'no ip arp inspection vlan <word>',(d,s,a,o)=>{const L=vlArg(a[0],o);if(!L)return;d.dai.vlans=d.dai.vlans.filter(v=>!L.includes(v));NL.emit('cfg',d)},'Turn off ARP inspection');
+add(IF,'ip dhcp snooping trust',(d,s,a,o)=>each(s,f=>{if(!f.sw)return o(`% ${f.name} is not a switch port`);f.dhcpTrust=true;NL.emit('cfg',d)}),'DHCP servers may answer through this port');
+add(IF,'no ip dhcp snooping trust',(d,s)=>each(s,f=>{f.dhcpTrust=false;NL.emit('cfg',d)}),'Untrust this port');
+add(IF,'ip dhcp snooping limit rate <n>',()=>{},'Limit DHCP packets per second');
+add(IF,'ip arp inspection trust',(d,s,a,o)=>each(s,f=>{if(!f.sw)return o(`% ${f.name} is not a switch port`);f.arpTrust=true;NL.emit('cfg',d)}),'Do not inspect ARP on this port');
+add(IF,'no ip arp inspection trust',(d,s)=>each(s,f=>{f.arpTrust=false;NL.emit('cfg',d)}),'Inspect ARP on this port');
+add(EX,'show ip dhcp snooping binding',(d,s,a,o)=>{flag('cmd:'+d.name+':show snooping binding');let t='MacAddress          IpAddress        Lease(sec)  Type           VLAN  Interface\n------------------  ---------------  ----------  -------------  ----  --------------------\n';
+ for(const[m,b]of d.snoop.binds)t+=pad(m.toUpperCase(),20)+pad(N(b.ip),17)+pad(86400-Math.floor(NL.S.now-b.t),12)+pad('dhcp-snooping',15)+pad(b.vlan,6)+b.ifc+'\n';o(t+'Total number of bindings: '+d.snoop.binds.size)},'Who got which address on which port');
+add(EX,'show ip dhcp snooping',(d,s,a,o)=>{flag('cmd:'+d.name+':show snooping');let t=`Switch DHCP snooping is ${d.snoop.on?'enabled':'disabled'}\nDHCP snooping is configured on following VLANs:\n${d.snoop.vlans.join(',')||'none'}\nPackets dropped on untrusted ports: ${d.snoop.drops}\n\nInterface                  Trusted    Allow option    Rate limit (pps)\n-----------------------    -------    ------------    ----------------\n`;
+ for(const f of d.ifs)if(f.dhcpTrust)t+=pad(f.name,27)+pad('yes',11)+pad('yes',16)+'unlimited\n';o(t)},'Snooping state and trusted ports');
+add(EX,'show ip arp inspection',(d,s,a,o)=>{flag('cmd:'+d.name+':show arp inspection');let t=' Vlan     Configuration    Operation   ACL Match          Static ACL\n ----     -------------    ---------   ---------          ----------\n';
+ for(const v of d.dai.vlans)t+=' '+pad(v,9)+pad('Enabled',17)+pad('Active',12)+'\n';t+=`\n Dropped (no binding): ${d.dai.drops}\n\n Interface        Trust State\n ---------------  -----------\n`;for(const f of d.ifs)if(f.sw&&NL.linkUp(f))t+=' '+pad(f.name,17)+(f.arpTrust?'Trusted':'Untrusted')+'\n';o(t)},'ARP inspection state and drops');
 function showStp(d){if(d.type!=='switch'&&d.type!=='l3switch')return '% Not a switch';NL.stpRun();if(!d.stp.on)return 'Spanning tree instance(s) for vlan 1 does not exist.';const r=d.rootDev||d;
  let t=`VLAN0001\n  Spanning tree enabled protocol ${d.stp.mode==='rapid-pvst'?'rstp':'ieee'}\n  Root ID    Priority    ${r.stp.prio+1}\n             Address     ${NL.bmac(r)}\n`+(r===d?'             This bridge is the root\n':`             Cost        ${d.rootCost}\n             Port        ${d.rootPort?d.rootPort.name:'-'} (${r.name})\n`)+
  `\n  Bridge ID  Priority    ${d.stp.prio+1}  (priority ${d.stp.prio} sys-id-ext 1)\n             Address     ${NL.bmac(d)}\n\nInterface           Role Sts Cost      Prio.Nbr Type\n------------------- ---- --- --------- -------- --------------------------------\n`;
@@ -311,6 +332,7 @@ function runConf(d){const L=['Building configuration...','','Current configurati
  if(d.domain)L.push('ip domain-name '+d.domain);if(d.rsa)L.push('ip ssh version 2');if(d.domain||d.rsa||Object.keys(d.users||{}).length)L.push('!');
  if(d.type==='l3switch'&&d.ipRouting)L.push('ip routing','!');
  if(d.v6route)L.push('ipv6 unicast-routing','!');
+ if(d.snoop.vlans.length)L.push('ip dhcp snooping vlan '+d.snoop.vlans.join(','));if(d.snoop.on)L.push('ip dhcp snooping');if(d.dai.vlans.length)L.push('ip arp inspection vlan '+d.dai.vlans.join(','));
  for(const p of d.pools){L.push('ip dhcp pool '+p.name);if(p.mask)L.push(' network '+N(p.net)+' '+N(p.mask));if(p.gw)L.push(' default-router '+N(p.gw));if(p.dns)L.push(' dns-server '+N(p.dns));L.push('!')}
  if(NL.isSwitchT(d.type))for(const[v,n]of d.vlans)if(v!==1)L.push('vlan '+v,' name '+n,'!');
  if(d.type==='switch'||d.type==='l3switch'){if(d.stp.mode!=='pvst')L.push('spanning-tree mode '+d.stp.mode);if(!d.stp.on)L.push('no spanning-tree vlan 1');if(d.stp.prio!==32768)L.push('spanning-tree vlan 1 priority '+d.stp.prio);L.push('!')}
@@ -320,6 +342,7 @@ function runConf(d){const L=['Building configuration...','','Current configurati
   if(f.ps&&f.ps.on){L.push(' switchport port-security');if(f.ps.max!==1)L.push(' switchport port-security maximum '+f.ps.max);if(f.ps.viol!=='shutdown')L.push(' switchport port-security violation '+f.ps.viol);if(f.ps.sticky)L.push(' switchport port-security mac-address sticky');
    for(const m of f.ps.macs)if(m.sticky||m.static)L.push(' switchport port-security mac-address '+(m.sticky?'sticky ':'')+m.mac)}
   if(f.hsrp&&f.hsrp.vip){L.push(` standby ${f.hsrp.grp} ip ${N(f.hsrp.vip)}`);if(f.hsrp.prio!==100)L.push(` standby ${f.hsrp.grp} priority ${f.hsrp.prio}`);if(f.hsrp.preempt)L.push(` standby ${f.hsrp.grp} preempt`)}
+  if(f.dhcpTrust)L.push(' ip dhcp snooping trust');if(f.arpTrust)L.push(' ip arp inspection trust');
   if(f.v6en&&!(f.v6||[]).length)L.push(' ipv6 enable');for(const x of f.v6||[])L.push(' ipv6 address '+(x.eui?U6(NL.net6(x.a,64))+'/64 eui-64':U6(x.a)+'/'+x.len));
   if(f.helper)L.push(' ip helper-address '+N(f.helper));if(f.nat)L.push(' ip nat '+f.nat);if(f.aclIn)L.push(' ip access-group '+f.aclIn+' in');if(f.aclOut)L.push(' ip access-group '+f.aclOut+' out');
   if(!f.admin)L.push(' shutdown');L.push('!')}
@@ -366,7 +389,7 @@ async function hostCmd(d,line,o){const t=line.trim().split(/\s+/);const c=(t[0]|
    for(const v of NL.glob6(x))s+=`   IPv6 Address. . . . . . . . . . . : ${NL.fmt6(v.a)}\n`;s+=`   Link-local IPv6 Address . . . . . : ${NL.fmt6(NL.llOf(x))}%${11+d.ifs.indexOf(x)}\n`;
    const g6=d.gw6&&d.gw6.ifc===x?NL.fmt6(d.gw6.a)+'%'+(11+d.ifs.indexOf(x)):'';
    s+=`   ${apipa?'Autoconfiguration IPv4 Address':'IPv4 Address. . . . . . . . . . .'} : ${x.ip?N(x.ip):'0.0.0.0'}\n   Subnet Mask . . . . . . . . . . . : ${N(x.mask)}\n   Default Gateway . . . . . . . . . : ${g6?g6+(d.gw?'\n                                       '+N(d.gw):''):d.gw?N(d.gw):''}\n`;
-   if(a==='/all')s+=`   DNS Servers . . . . . . . . . . . : ${d.dns?N(d.dns):''}\n`}return o(s)}
+   if(a==='/all'){if(d.dhcp&&d.dhcpSrv)s+=`   DHCP Server . . . . . . . . . . . : ${N(d.dhcpSrv)}\n`;s+=`   DNS Servers . . . . . . . . . . . : ${d.dns?N(d.dns):''}\n`}}return o(s)}
  if(c==='ping'){flagCmd();let n=4;const i=t.indexOf('-n');if(i>0){n=Math.min(20,+t[i+1]||4);t.splice(i,2)}if(t[1]==='-6')t.splice(1,1);
   const a6=NL.parse6(t[1]||'');if(a6!==null){const A=NL.fmt6(a6);o(`\nPinging ${A} with 32 bytes of data:`);let ok=0;
    for(let k=1;k<=n;k++){const r=await NL.ping6(d,a6,{seq:k});if(r.err==='noroute'){o('PING: transmit failed. General failure.');continue}if(r.err){o('Request timed out.');continue}
@@ -382,7 +405,7 @@ async function hostCmd(d,line,o){const t=line.trim().split(/\s+/);const c=(t[0]|
  if(c==='nslookup'){flagCmd();if(!t[1])return o('Usage: nslookup <name>');if(!d.dns)return o('*** Default servers are not available');o(`Server:  ${N(d.dns)}\n`);
   const r=await NL.resolve(d,t[1]);if(r.err){flag('nslookup-fail');return o(r.err==='nx'?`*** ${N(d.dns)} can't find ${t[1]}: Non-existent domain`:'DNS request timed out.\n    timeout was 2 seconds.')}
   return o(`Name:    ${t[1]}\nAddress:  ${N(r.ip)}`)}
- if(c==='arp'){if(!d.arp.size)return o('No ARP Entries Found.');let s=`\nInterface: ${N(f.ip)} --- 0x${f.name==='wlan0'?'c':'b'}\n  Internet Address      Physical Address      Type\n`;for(const[ip,e]of d.arp)s+='  '+pad(N(ip),22)+pad(e.mac.replace(/:/g,'-'),22)+'dynamic\n';return o(s)}
+ if(c==='arp'){flagCmd();if(/^-d$/i.test(t[1]||'')){d.arp.clear();return o('')}if(!d.arp.size)return o('No ARP Entries Found.');let s=`\nInterface: ${N(f.ip)} --- 0x${f.name==='wlan0'?'c':'b'}\n  Internet Address      Physical Address      Type\n`;for(const[ip,e]of d.arp)s+='  '+pad(N(ip),22)+pad(e.mac.replace(/:/g,'-'),22)+'dynamic\n';return o(s)}
  if(c==='curl'||c==='start'){if(!t[1])return o('Usage: curl <url>');const r=await NL.http(d,t[1]);if(r.err)return o(`curl: (${r.err==='nx'?6:7}) ${r.err==='nx'?'Could not resolve host':r.err==='refused'?'Connection refused':r.err==='nodns'?'No DNS server set':'Failed to connect: timed out'}`);
   return o(`<html><title>${r.title}</title>\n<body>${r.body}</body></html>`)}
  return o(`'${t[0]}' is not recognized as an internal or external command. Type help.`)}
