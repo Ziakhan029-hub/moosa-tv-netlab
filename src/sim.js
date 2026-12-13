@@ -10,7 +10,7 @@ const net=(ip,m)=>(ip&m)>>>0;
 const same=(a,b,m)=>net(a,m)===net(b,m);
 const isPrivate=ip=>(ip>>>24)===10||(ip>>>20)===(172<<4|1)||(ip>>>16)===(192<<8|168);
 let macSeq=0x1a2b00;
-const mkMac=()=>{macSeq+=7;const h=('000000'+macSeq.toString(16)).slice(-6);return '00:1e:'+h.slice(0,2)+':'+h.slice(2,4)+':'+h.slice(4)+':'+((macSeq*13)&255).toString(16).padStart(2,'0')};
+const macAtLeast=n=>{if(n>macSeq)macSeq=n};const mkMac=()=>{macSeq+=7;const h=('000000'+macSeq.toString(16)).slice(-6);return '00:1e:'+h.slice(0,2)+':'+h.slice(2,4)+':'+h.slice(4)+':'+((macSeq*13)&255).toString(16).padStart(2,'0')};
 const clone=o=>typeof structuredClone==="function"?structuredClone(o):JSON.parse(JSON.stringify(o));
 
 const S={devs:[],links:[],ev:[],vis:[],log:[],cap:[],now:0,hop:.38,speed:1,flags:{},waiters:new Map(),seq:1,listeners:[],threat:{on:false,actors:[],ev:[],dnslog:false}};
@@ -619,6 +619,6 @@ function scan(){return S.devs.filter(d=>d.type==='ap'&&d.wifi.on&&d.wifi.ssid).m
 function reset(){ospfSeen=new Map();S.threat={on:false,actors:[],ev:[],dnslog:false};hsrpAct.clear();raSig.clear();S.devs=[];S.links=[];S.ev=[];S.vis=[];S.log=[];S.cap=[];S.now=0;S.flags={};S.waiters.clear();emit('reset')}
 
 return{S,BC,ip2n,n2ip,len2mask,mask2len,validMask,same,net,isPrivate,mkDev,dev,ifByName,normIf,svi,l3ifs,ifUp,linkUp,peer,carries,connect,disconnect,
- tick,later,log,summary,vtyOpen,sqlWhere,webApp,threatTick,clockStr,sevOf,ntpWatch,snmpReq,arpAttack,vlRange,parse6,parse6p,fmt6,net6,eui64,llOf,isLL,addrs6,glob6,routes6,lookup6,ping6,sendRS,v6Watch,isMine6,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
+ tick,later,log,summary,vtyOpen,macAtLeast,sqlWhere,webApp,threatTick,clockStr,sevOf,ntpWatch,snmpReq,arpAttack,vlRange,parse6,parse6p,fmt6,net6,eui64,llOf,isLL,addrs6,glob6,routes6,lookup6,ping6,sendRS,v6Watch,isMine6,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
  on:f=>S.listeners.push(f),emit}
 })();

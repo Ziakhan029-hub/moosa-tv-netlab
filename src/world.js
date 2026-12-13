@@ -199,6 +199,11 @@ function build(){GFX.atlasReset();NPCS=[];B=new GFX.Builder();DV={};PORTS=[];COL
   box(.06,1.0,11.5,.16,1.03,16,MT.devLight);
   for(let i=0;i<4;i++){box(6+i*.7,0,17.4,6.65+i*.7,1.9,17.95,MT.devLight);box(6.3+i*.7,1.1,17.39,6.35+i*.7,1.25,17.4,MT.black)}coll(6,17.4,8.8,18);
   chair(4,15.8,'+z');plant(8.4,10.6,1)}
+ // lab bench: devices added in free play sit here
+ {desk(3.8,10.62,'+z',5.1,.72);const lab=NL.S.devs.filter(d=>d.bench!=null);
+  for(const d of lab){const x=1.6+d.bench*.63,T=TF([x,.755,10.98],'+z');
+   if(d.type==='router')buildRouter(d,T);else if(d.type==='switch')buildSwitch(d,T);else if(d.type==='l3switch')buildCore(d,T);else if(d.type==='firewall')buildFw(d,T);else if(d.type==='server')buildServer(d,T);
+   else if(d.type==='laptop')laptop(d,x,.755,10.72);else{monitor(TF([x,0,10.6],'+z'),0,-.05,d);miniPc(d,x+.2,10.5)}}}
  /* ---- office ---- */
  // staff desks
  [['STAFF-PC1',13],['STAFF-PC2',16],['STAFF-PC3',19]].forEach(([n,x])=>{const T=desk(x,13.6,'+z');monitor(T,0,-.18,D(n));chair(x,14.55,'-z');tower(D(n),x+.95,14.0,'+z')});
@@ -236,6 +241,8 @@ function build(){GFX.atlasReset();NPCS=[];B=new GFX.Builder();DV={};PORTS=[];COL
  GFX.atlasUpload();rebuildCables()}
 let GLASS=[];const TRZ=2.35;
 
+function miniPc(dev,x,z){const T=TF([x,.755,z],'+z');lbox(T,-.07,0,-.12,.07,.06,0,MT.dev);const R=reg(dev,T,T.w(-.07,0,-.12),T.w(.07,.06,0),{w:.14});
+ port(R,T,dev.ifs[0],.03,.03,'cu');R.leds.push({p:T.w(-.045,.03,.003),k:'pwr'});R.label=()=>{};return R}
 function laptop(dev,x,y,z){const T=TF([x,y,z],'+z');lbox(T,-.17,0,-.12,.17,.018,.12,MT.lap);lbox(T,-.15,.018,-.08,.15,.02,.06,MT.black);
  const R=reg(dev,T,T.w(-.17,0,-.12),T.w(.17,.25,.12),{w:.34});port(R,T,dev.ifs[0],-.05,.009,'cu','left');
  // lid tilted back

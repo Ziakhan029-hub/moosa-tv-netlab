@@ -274,6 +274,15 @@ button.pri{background:var(--g);border-color:var(--g);color:#06210f}button.pri:ho
 /* languages */
 [dir=rtl] .tk-s,[dir=rtl] ol,[dir=rtl] .tk-hint,[dir=rtl] h3,#npcSay[dir=rtl] p{font-family:"Noto Nastaliq Urdu","Noto Naskh Arabic","Geeza Pro","Segoe UI",var(--f);line-height:1.75}
 #ticket[dir=rtl] ol{padding-right:18px;padding-left:0}.tk-tr{font-size:12px;color:var(--a);margin:2px 0 6px}
+
+/* lab */
+#lab .lh{margin:16px 0 8px;font-size:14px;display:flex;gap:10px;align-items:baseline}#lab .lh .mut{font-weight:400;font-size:12px}
+.labadd{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px}.labadd button{display:grid;gap:3px;text-align:left;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.04)}
+.labadd button:hover:not(:disabled){border-color:var(--g);background:rgba(52,199,89,.08)}.labadd button:disabled{opacity:.45}.labadd span{font-size:12px;color:var(--mut)}
+.lablist{list-style:none;margin:0;padding:0;display:grid;gap:6px}.lablist li{display:flex;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px}.lablist .mut{flex:1;font-size:12.5px}
+.labn{display:grid;gap:4px;font-size:13px;color:var(--mut);max-width:360px;margin-bottom:8px}
+.lslots{display:grid;gap:6px}.lslot{display:flex;gap:12px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px}.lslot b{white-space:nowrap}.lslot .mut{flex:1;font-size:12.5px}.lslot div{display:flex;gap:6px;flex-shrink:0}.lslot button,.lablist button,.labx button{white-space:nowrap;padding:6px 12px}
+.labx{margin-top:14px}.labx summary{cursor:pointer;color:var(--mut)}.labx textarea{width:100%;font:12px var(--mono);margin:8px 0;background:rgba(0,0,0,.3);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px}.labx div{display:flex;gap:6px;flex-wrap:wrap}
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
  <symbol id="i-hand" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M8 12V5.5a1.5 1.5 0 0 1 3 0V11m0-6.5a1.5 1.5 0 0 1 3 0V11m0-5a1.5 1.5 0 0 1 3 0v6.5m0-3a1.5 1.5 0 0 1 3 0V15a7 7 0 0 1-7 7h-1.5a6 6 0 0 1-4.7-2.3L4 15.2a1.6 1.6 0 0 1 2.5-2L8 15"/></symbol>
@@ -355,7 +364,7 @@ const net=(ip,m)=>(ip&m)>>>0;
 const same=(a,b,m)=>net(a,m)===net(b,m);
 const isPrivate=ip=>(ip>>>24)===10||(ip>>>20)===(172<<4|1)||(ip>>>16)===(192<<8|168);
 let macSeq=0x1a2b00;
-const mkMac=()=>{macSeq+=7;const h=('000000'+macSeq.toString(16)).slice(-6);return '00:1e:'+h.slice(0,2)+':'+h.slice(2,4)+':'+h.slice(4)+':'+((macSeq*13)&255).toString(16).padStart(2,'0')};
+const macAtLeast=n=>{if(n>macSeq)macSeq=n};const mkMac=()=>{macSeq+=7;const h=('000000'+macSeq.toString(16)).slice(-6);return '00:1e:'+h.slice(0,2)+':'+h.slice(2,4)+':'+h.slice(4)+':'+((macSeq*13)&255).toString(16).padStart(2,'0')};
 const clone=o=>typeof structuredClone==="function"?structuredClone(o):JSON.parse(JSON.stringify(o));
 
 const S={devs:[],links:[],ev:[],vis:[],log:[],cap:[],now:0,hop:.38,speed:1,flags:{},waiters:new Map(),seq:1,listeners:[],threat:{on:false,actors:[],ev:[],dnslog:false}};
@@ -964,7 +973,7 @@ function scan(){return S.devs.filter(d=>d.type==='ap'&&d.wifi.on&&d.wifi.ssid).m
 function reset(){ospfSeen=new Map();S.threat={on:false,actors:[],ev:[],dnslog:false};hsrpAct.clear();raSig.clear();S.devs=[];S.links=[];S.ev=[];S.vis=[];S.log=[];S.cap=[];S.now=0;S.flags={};S.waiters.clear();emit('reset')}
 
 return{S,BC,ip2n,n2ip,len2mask,mask2len,validMask,same,net,isPrivate,mkDev,dev,ifByName,normIf,svi,l3ifs,ifUp,linkUp,peer,carries,connect,disconnect,
- tick,later,log,summary,vtyOpen,sqlWhere,webApp,threatTick,clockStr,sevOf,ntpWatch,snmpReq,arpAttack,vlRange,parse6,parse6p,fmt6,net6,eui64,llOf,isLL,addrs6,glob6,routes6,lookup6,ping6,sendRS,v6Watch,isMine6,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
+ tick,later,log,summary,vtyOpen,macAtLeast,sqlWhere,webApp,threatTick,clockStr,sevOf,ntpWatch,snmpReq,arpAttack,vlRange,parse6,parse6p,fmt6,net6,eui64,llOf,isLL,addrs6,glob6,routes6,lookup6,ping6,sendRS,v6Watch,isMine6,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
  on:f=>S.listeners.push(f),emit}
 })();
 
@@ -2168,6 +2177,11 @@ function build(){GFX.atlasReset();NPCS=[];B=new GFX.Builder();DV={};PORTS=[];COL
   box(.06,1.0,11.5,.16,1.03,16,MT.devLight);
   for(let i=0;i<4;i++){box(6+i*.7,0,17.4,6.65+i*.7,1.9,17.95,MT.devLight);box(6.3+i*.7,1.1,17.39,6.35+i*.7,1.25,17.4,MT.black)}coll(6,17.4,8.8,18);
   chair(4,15.8,'+z');plant(8.4,10.6,1)}
+ // lab bench: devices added in free play sit here
+ {desk(3.8,10.62,'+z',5.1,.72);const lab=NL.S.devs.filter(d=>d.bench!=null);
+  for(const d of lab){const x=1.6+d.bench*.63,T=TF([x,.755,10.98],'+z');
+   if(d.type==='router')buildRouter(d,T);else if(d.type==='switch')buildSwitch(d,T);else if(d.type==='l3switch')buildCore(d,T);else if(d.type==='firewall')buildFw(d,T);else if(d.type==='server')buildServer(d,T);
+   else if(d.type==='laptop')laptop(d,x,.755,10.72);else{monitor(TF([x,0,10.6],'+z'),0,-.05,d);miniPc(d,x+.2,10.5)}}}
  /* ---- office ---- */
  // staff desks
  [['STAFF-PC1',13],['STAFF-PC2',16],['STAFF-PC3',19]].forEach(([n,x])=>{const T=desk(x,13.6,'+z');monitor(T,0,-.18,D(n));chair(x,14.55,'-z');tower(D(n),x+.95,14.0,'+z')});
@@ -2205,6 +2219,8 @@ function build(){GFX.atlasReset();NPCS=[];B=new GFX.Builder();DV={};PORTS=[];COL
  GFX.atlasUpload();rebuildCables()}
 let GLASS=[];const TRZ=2.35;
 
+function miniPc(dev,x,z){const T=TF([x,.755,z],'+z');lbox(T,-.07,0,-.12,.07,.06,0,MT.dev);const R=reg(dev,T,T.w(-.07,0,-.12),T.w(.07,.06,0),{w:.14});
+ port(R,T,dev.ifs[0],.03,.03,'cu');R.leds.push({p:T.w(-.045,.03,.003),k:'pwr'});R.label=()=>{};return R}
 function laptop(dev,x,y,z){const T=TF([x,y,z],'+z');lbox(T,-.17,0,-.12,.17,.018,.12,MT.lap);lbox(T,-.15,.018,-.08,.15,.02,.06,MT.black);
  const R=reg(dev,T,T.w(-.17,0,-.12),T.w(.17,.25,.12),{w:.34});port(R,T,dev.ifs[0],-.05,.009,'cu','left');
  // lid tilted back
@@ -2354,7 +2370,7 @@ function toggleBag(on){const el=$('#bag');on=on===undefined?el.hidden:on;if(on&&
  el.innerHTML=`<div class="bagw"><header><h2>Equipment bag</h2><span class="mut">${TOOLS.length} items</span><button class="x" id="bagx" aria-label="Close">✕</button></header><div class="bagl">${TOOLS.map(([k,n,h,dsc],i)=>`<button class="bi ${st.tool===k?'on':''}" data-t="${k}"><svg class="ico"><use href="#i-${k}"/></svg><span class="bt"><b>${esc(h[0].toUpperCase()+h.slice(1))}</b><span>${esc(dsc)}</span></span><kbd>${i+1}</kbd></button>`).join('')}</div><p class="note">Press B to open the bag, 1 to ${TOOLS.length} to pick an item.</p></div>`;
  $('#bagx').onclick=()=>toggleBag(false);$$('#bag .bi').forEach(b=>b.onclick=()=>{setTool(b.dataset.t);toast(TOOLS.find(t=>t[0]===b.dataset.t)[2]+' in hand.')})}
 $$('#hotbar .slot[data-t]').forEach(b=>b.onclick=e=>{e.stopPropagation();setTool(b.dataset.t)});setTool('hand');
-const anyOverlay=()=>st.panel||st.mapOpen||st.capOpen||st.aiOpen||!st.started||!$('#missions').hidden||!$('#settings').hidden||!$('#bag').hidden;
+const anyOverlay=()=>st.panel||st.mapOpen||st.capOpen||st.aiOpen||!st.started||!$('#missions').hidden||!$('#settings').hidden||!$('#bag').hidden||!!$('#lab')&&!$('#lab').hidden;
 function lock(){if(anyOverlay()||st.touch)return;audio();try{const p=cv.requestPointerLock&&cv.requestPointerLock({unadjustedMovement:false});if(p&&p.catch)p.catch(()=>{st.noLock=true})}catch(e){st.noLock=true}}
 document.addEventListener('pointerlockchange',()=>{st.locked=document.pointerLockElement===cv;$('#app').classList.toggle('locked',st.locked);if(!st.locked)st.keys={}});
 document.addEventListener('pointerlockerror',()=>{st.noLock=true;toast('Mouse lock is blocked here: drag to look, click to use.','info')});
@@ -2365,12 +2381,12 @@ cv.addEventListener('contextmenu',e=>e.preventDefault());
 function look(dx,dy){const s=.0022*CFG.sens;st.yaw+=dx*s;st.pitch-=dy*s*(CFG.invert?-1:1);st.pitch=Math.max(-1.45,Math.min(1.45,st.pitch))}
 const typing=()=>{const a=document.activeElement;return a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT'||a.isContentEditable)};
 window.addEventListener('keydown',e=>{if(typing()){if(e.key==='Escape')document.activeElement.blur();return}const k=e.key.toLowerCase();
- if(k==='escape'){if(!$('#bag').hidden)toggleBag(false);else if(st.panel)closePanel();else if(st.socOpen)toggleSoc(false);else if(st.mapOpen)toggleMap(false);else if(st.capOpen)toggleCap(false);else if(st.aiOpen)toggleAi(false);else if(!$('#missions').hidden)$('#missions').hidden=true;else if(!$('#settings').hidden)$('#settings').hidden=true;return}
+ if(k==='escape'){if($('#lab')&&!$('#lab').hidden)$('#lab').hidden=true;else if(!$('#bag').hidden)toggleBag(false);else if(st.panel)closePanel();else if(st.socOpen)toggleSoc(false);else if(st.mapOpen)toggleMap(false);else if(st.capOpen)toggleCap(false);else if(st.aiOpen)toggleAi(false);else if(!$('#missions').hidden)$('#missions').hidden=true;else if(!$('#settings').hidden)$('#settings').hidden=true;return}
  if(!st.started)return;
  if(k==='o'){toggleSoc();return}if(k==='m'){toggleMap();return}if(k==='p'){toggleCap();return}if(k==='h'){toggleAi();return}
  if(k==='b'){toggleBag();return}
  if(st.panel||st.mapOpen)return;
- st.keys[k]=true;if(/^[1-9]$/.test(k)&&TOOLS[+k-1])setTool(TOOLS[+k-1][0]);if(k==='e'){if(st.hover)openPanel(st.hover.dev);else if(st.npc)talk(st.npc)}if(k==='q'){st.pending=null;toast('Cable dropped.')}
+ st.keys[k]=true;if(/^[1-9]$/.test(k)&&TOOLS[+k-1])setTool(TOOLS[+k-1][0]);if(k==='e'){if(st.hover)openPanel(st.hover.dev);else if(st.npc)talk(st.npc)}if(k==='q'){st.pending=null;toast('Cable dropped.')}if(k==='l')openLab();
  if(k==='z'&&st.undo){const u=st.undo;st.undo=null;const er=NL.connect(u.a,u.b,u.kind);if(!er){toast('Cable put back.');sfx('plug')}}
  if(k==='g'){const nx=st.mission&&st.mission.hints;if(nx)showHint()}
  if([' ','arrowup','arrowdown','arrowleft','arrowright'].includes(k))e.preventDefault()});
@@ -2601,7 +2617,7 @@ $('#socRep').onsubmit=e=>{e.preventDefault();const v=$('#socIn').value.trim().to
  if(m&&m.report){const ok=SC.reportOk(m,v);M.className='note '+(ok?'ok':'bad');M.textContent=ok?`Report accepted: the evidence points to ${v}.`:`The evidence does not point to "${v}". Look at the events again.`}else{M.className='note';M.textContent='Report filed.'}renderTicket()};
 
 /* ---------- map ---------- */
-const MAPPOS={'ISP-ONT':[500,95],FW1:[500,165],R1:[500,235],CORE:[500,320],'SRV-DNS':[760,290],'SRV-WEB':[800,370],ASW1:[300,430],ASW2:[760,450],'STAFF-PC1':[70,565],'STAFF-PC2':[192,565],'STAFF-PC3':[314,565],'GUEST-KIOSK':[436,565],AP1:[540,460],LAPTOP:[580,570],RECEPTION:[720,570],PRINTER:[850,570],'SPARE-PC':[120,480]};
+const MAPPOS={'ISP-ONT':[500,95],FW1:[500,165],R1:[500,235],CORE:[500,320],'SRV-DNS':[760,290],'SRV-WEB':[800,370],ASW1:[300,430],ASW2:[760,450],'STAFF-PC1':[70,565],'STAFF-PC2':[192,565],'STAFF-PC3':[314,565],'GUEST-KIOSK':[436,565],AP1:[540,460],LAPTOP:[580,570],RECEPTION:[720,570],PRINTER:[850,570],'SPARE-PC':[120,480]};const MAPPOS0={...MAPPOS};
 function toggleMap(v){st.mapOpen=v===undefined?!st.mapOpen:v;if(st.mapOpen&&document.pointerLockElement)document.exitPointerLock();$('#map').hidden=!st.mapOpen;if(st.mapOpen)drawMapStatic()}
 function drawMapStatic(){const pos=id=>MAPPOS[id]||[50,50];let s=`<defs><filter id="gl"><feGaussianBlur stdDeviation="2.5"/></filter></defs><g class="cloud"><ellipse cx="500" cy="30" rx="86" ry="24"/><text x="500" y="35">Internet</text></g><line class="lk wan" x1="500" y1="54" x2="500" y2="80"/>`;
  for(const L of S.links){const a=pos(L.a.dev.id),b=pos(L.b.dev.id);const up=NL.linkUp(L.a)&&NL.linkUp(L.b);s+=`<line class="lk ${L.kind} ${up?'':'down'}" x1="${a[0]}" y1="${a[1]}" x2="${b[0]}" y2="${b[1]}"/>`;
@@ -2684,8 +2700,8 @@ $$('#aiq button').forEach(b=>b.onclick=()=>askAi(b.textContent));
 /* ---------- missions ---------- */
 function renderTicket(){const m=st.mission;if(!m){$('#ticket').hidden=true;return}$('#ticket').hidden=false;const X=trOf(m);const g=m.goals.map(([t,f],i)=>({t:X?X.goals[i]:t,ok:!!safe(f)}));const n=g.filter(x=>x.ok).length;
  $('#ticket').innerHTML=`<div class="tk-h"><span class="tk-l">${esc(X?X.lvl:m.lvl)}</span><span class="tk-n">${m.goals.length?`<span class="tk-xp" title="XP for closing this ticket">${prog[m.id]?'Solved':rewardOf(m)+' XP'}</span>`+n+'/'+m.goals.length:''}</span></div><h3>${esc(X?X.title:m.title)}</h3>${CFG.lang!=='en'&&!X?`<p class="tk-tr">${st.trBusy===m.id?T('Translating this ticket…'):sample?'':T('Ticket text is in English here (translation needs the Claude version).')}</p>`:''}<p class="tk-s">${esc(X?X.story:m.story)}</p>
- <ol>${g.map((x,i)=>`<li class="${x.ok?'ok':i===g.findIndex(y=>!y.ok)?'cur':''}">${esc(x.t)}</li>`).join('')}</ol><div class="tk-b"><button id="tkHint" ${st.hintI>=m.hints.length?'disabled':''}>${st.hintI>=m.hints.length?'All hints shown':`Hint ${st.hintI+1} of ${m.hints.length}${m.goals.length&&!prog[m.id]?` · −${hintCost(st.hintI)} XP`:''} (G)`}</button><button id="tkAi">Ask mentor (H)</button><button id="tkAll">Missions</button></div><div class="tk-hint" id="tkHintT" ${st.hintI?'':'hidden'}>${(X?X.hints:m.hints).slice(0,st.hintI).map((h,i)=>`<p><b>${T('Hint')} ${i+1}</b>${esc(h)}</p>`).join('')}</div>`;
- $('#tkHint').onclick=showHint;$('#tkAi').onclick=()=>toggleAi(true);$('#tkAll').onclick=openMissions;$('#ticket').classList.toggle('min',!!st.tkMin);$('#ticket').dir=X&&LANGS[CFG.lang].rtl?'rtl':'ltr';if(CFG.lang!=='en'&&!X)translateMission(m);
+ <ol>${g.map((x,i)=>`<li class="${x.ok?'ok':i===g.findIndex(y=>!y.ok)?'cur':''}">${esc(x.t)}</li>`).join('')}</ol><div class="tk-b"><button id="tkHint" ${st.hintI>=m.hints.length?'disabled':''}>${st.hintI>=m.hints.length?'All hints shown':`Hint ${st.hintI+1} of ${m.hints.length}${m.goals.length&&!prog[m.id]?` · −${hintCost(st.hintI)} XP`:''} (G)`}</button><button id="tkAi">Ask mentor (H)</button>${m.id==='sandbox'?'<button id="tkLab">Lab: add, save, load (L)</button>':''}<button id="tkAll">Missions</button></div><div class="tk-hint" id="tkHintT" ${st.hintI?'':'hidden'}>${(X?X.hints:m.hints).slice(0,st.hintI).map((h,i)=>`<p><b>${T('Hint')} ${i+1}</b>${esc(h)}</p>`).join('')}</div>`;
+ $('#tkHint').onclick=showHint;$('#tkAi').onclick=()=>toggleAi(true);$('#tkAll').onclick=openMissions;if($('#tkLab'))$('#tkLab').onclick=openLab;$('#ticket').classList.toggle('min',!!st.tkMin);$('#ticket').dir=X&&LANGS[CFG.lang].rtl?'rtl':'ltr';if(CFG.lang!=='en'&&!X)translateMission(m);
  if(m.goals.length&&n===m.goals.length&&!st.done){st.done=true;const first=!XP.paid[m.id],gain=first?rewardOf(m):0,r0=rankOf(XP.total).name;if(first){XP.total+=gain;XP.paid[m.id]=gain;store.set('xp',XP);xpBadge()}const r1=rankOf(XP.total).name;prog[m.id]=true;store.set('progress',prog);sfx('done');$('#win').hidden=false;
   const next=SC.MISSIONS[SC.MISSIONS.indexOf(m)+1];$('#win').innerHTML=`<div class="wcard"><div class="badge">✓</div><h2>Ticket closed</h2><p>${esc(m.title)}: every check passed.</p><div class="wxp">${first?`<b>+${gain} XP</b>${spentOn(m.id)?`<span>${BASE_XP} minus ${spentOn(m.id)} for hints</span>`:'<span>No hints used</span>'}`:'<span>Already solved: no new XP</span>'}${r1!==r0?`<em>Promoted: ${esc(r1)}</em>`:''}</div><div class="row">${next?`<button class="pri" id="wNext">Next: ${esc(next.title)}</button>`:''}<button id="wStay">Keep exploring</button></div></div>`;
   if(document.pointerLockElement)document.exitPointerLock();const nb=$('#wNext');if(nb)nb.onclick=()=>{$('#win').hidden=true;loadMission(next.id)};$('#wStay').onclick=()=>{$('#win').hidden=true}}}
@@ -2761,6 +2777,57 @@ async function translateMission(m){if(!sample||st.trBusy||st.trFail===m.id+CFG.l
  try{const r=await sample.json(`Translate this help-desk ticket from a network-training game into ${LANGS[lang].name}. Keep these exactly as written, in Latin letters: commands and anything that looks like typed input, IP and MAC addresses, device names in capitals (like STAFF-PC1, ASW2, R1), interface names, protocol acronyms, menu and tab names. Natural, simple ${LANGS[lang].name} for a student. Return JSON with the same keys and the same number of items in each list.\n\n${JSON.stringify(src)}`,{modelTier:'quick'});
   if(r&&r.title&&Array.isArray(r.goals)&&r.goals.length===src.goals.length&&Array.isArray(r.hints)&&r.hints.length===src.hints.length&&typeof r.story==='string')store.set('tr:'+lang+':'+m.id,{title:String(r.title),lvl:String(r.lvl||m.lvl),story:r.story,goals:r.goals.map(String),hints:r.hints.map(String)});else st.trFail=m.id+lang}
  catch(e){st.trFail=m.id+lang}st.trBusy=null;if(st.mission===m)renderTicket()}
+
+/* ---------- free play lab: add devices, save and load ---------- */
+const LABT=[['router','Router','R','3 × Gigabit, routing, NAT, OSPF'],['switch','Access switch','SW','24 × Fast Ethernet + Gi uplink + SFP'],['l3switch','Layer 3 switch','L3SW','20 × Gi copper + 4 SFP, SVIs'],['firewall','Firewall','FW','Stateful, outside / inside'],['server','Server','SRV','DHCP, DNS, web, syslog'],['pc','Desktop PC','PC','Windows-style prompt and browser'],['laptop','Laptop','LAP','Ethernet + Wi-Fi']];
+const labDevs=()=>NL.S.devs.filter(d=>d.bench!=null);
+const labMap=d=>{MAPPOS[d.id]=[945,130+d.bench*58]};
+function labAdd(type){if(!st.mission||st.mission.id!=='sandbox'){toast('Open Free play first.','err');return}const used=labDevs().map(d=>d.bench);const slot=[0,1,2,3,4,5,6,7].find(i=>!used.includes(i));if(slot===undefined){toast('The bench is full (8 devices). Remove one first.','err');return}
+ const pre=LABT.find(t=>t[0]===type)[2];let n=1;while(NL.dev(pre+n))n++;const d=NL.mkDev(type,pre+n);d.bench=slot;labMap(d);if(type==='pc'||type==='laptop')d.dhcp=true;
+ NL.log(d,null,'link',`${d.name} (${d.model}) placed on the lab bench`);WORLD.build();drawBoard();if(st.mapOpen)drawMapStatic();toast(`${d.name} is on the lab bench in the workshop.`,'ok');openLab()}
+function labRemove(id){const d=NL.dev(id);if(!d||d.bench==null)return;if(st.panel===d)closePanel();for(const f of NL.l3ifs(d).concat(d.ifs))if(f.link)NL.disconnect(f);
+ NL.S.devs=NL.S.devs.filter(x=>x!==d);delete MAPPOS[d.id];WORLD.build();drawBoard();if(st.mapOpen)drawMapStatic();toast(`${d.name} removed.`);openLab()}
+// state <-> JSON (Maps, Sets, BigInt and object links between devices, ports and cables)
+const SKIP=new Set(['term','sess','browser','pending','pend6','attack','beacon','browse']);
+function labEncode(){const S=NL.S,devs=S.devs,links=S.links;const own=new Set();for(const d of devs){d.ifs.forEach(f=>own.add(f));d.svis.forEach(f=>own.add(f));if(d.subs)d.subs.forEach(f=>own.add(f))}
+ const isIf=o=>o&&typeof o==='object'&&o.dev&&devs.includes(o.dev)&&typeof o.name==='string'&&'mac' in o;
+ const enc=(v,inl)=>{if(typeof v==='bigint')return{__b:v.toString()};if(typeof v==='function'||v===undefined)return undefined;if(v===null||typeof v!=='object')return v;
+  if(v instanceof Map)return{__m:[...v].map(([k,x])=>[enc(k),enc(x)])};if(v instanceof Set)return{__s:[...v].map(x=>enc(x))};if(Array.isArray(v))return v.map(x=>{const e=enc(x);return e===undefined?null:e});
+  if(devs.includes(v))return{__d:v.id};if(isIf(v)&&!(inl&&own.has(v)))return{__i:[v.dev.id,v.name]};const li=links.indexOf(v);if(li>=0&&inl!=='link')return{__l:li};
+  const o={};for(const k in v){if(k==='dev'&&isIf(v))continue;const e=enc(v[k],k==='ifs'||k==='svis'||k==='subs'?true:false);if(e!==undefined)o[k]=e}return o};
+ const encIfs=m=>m instanceof Map?{__m:[...m].map(([k,f])=>[enc(k),enc(f,true)])}:m.map(f=>enc(f,true));
+ return{v:1,app:'netlab',devs:devs.map(d=>{const o={};for(const k in d){if(SKIP.has(k))continue;const v=d[k];const e=k==='ifs'||k==='svis'||k==='subs'?encIfs(v):enc(v);if(e!==undefined)o[k]=e}return o}),links:links.map(L=>enc(L,'link')),seq:S.seq}}
+function labDecode(J){if(!J||J.app!=='netlab'||!Array.isArray(J.devs))throw new Error('This is not a NetLab save.');const fix=[];const byId={};
+ const decA=(v,set)=>{if(Array.isArray(v)){const out=[];v.forEach((x,i)=>out.push(decA(x,r=>{out[i]=r})));return out}if(v===null||typeof v!=='object')return v;if('__b'in v)return BigInt(v.__b);
+  if('__m'in v){const m=new Map();for(const[k,x]of v.__m){const kk=decA(k,()=>{});m.set(kk,decA(x,r=>m.set(kk,r)))}return m}if('__s'in v)return new Set(v.__s.map(x=>decA(x,()=>{})));
+  if('__d'in v||'__i'in v||'__l'in v){fix.push([v,set]);return null}const o={};for(const k in v)o[k]=decA(v[k],r=>{o[k]=r});return o};
+ const devs=J.devs.map(o=>{const d=decA(o,()=>{});byId[d.id]=d;d.term=[];d.sess=null;d.browser=null;d.pending=[];d.pend6=[];return d});
+ for(const d of devs){d.ifs.forEach(f=>f.dev=d);if(d.svis instanceof Map)d.svis.forEach(f=>f.dev=d);if(d.subs instanceof Map)d.subs.forEach(f=>f.dev=d)}
+ const ifOf=(id,n)=>{const d=byId[id];if(!d)return null;return d.ifs.find(f=>f.name===n)||(d.svis&&[...d.svis.values()].find(f=>f.name===n))||(d.subs&&[...d.subs.values()].find(f=>f.name===n))||null};
+ const links=J.links.map(o=>decA(o,()=>{}));
+ for(const[v,set]of fix)set('__d'in v?byId[v.__d]||null:'__i'in v?ifOf(v.__i[0],v.__i[1]):links[v.__l]||null);
+ return{devs,links:links.filter(L=>L.a&&L.b),seq:J.seq||1}}
+function labApply(st0){if(st.mission.id!=='sandbox')loadMission('sandbox');const S=NL.S;NL.reset();S.devs=st0.devs;S.links=st0.links;S.seq=Math.max(S.seq,st0.seq);
+ for(const L of S.links){L.a.link=L;L.b.link=L}let mx=0;for(const d of S.devs)for(const f of NL.l3ifs(d).concat(d.ifs))if(f.mac){const n=parseInt(f.mac.split(':').slice(2,5).join(''),16);if(n>mx)mx=n}NL.macAtLeast(mx);
+ for(const k in MAPPOS)if(!MAPPOS0[k])delete MAPPOS[k];for(const d of labDevs())labMap(d);
+ NL.emit('links');settle(2);closePanel();WORLD.build();renderTicket();drawBoard();if(st.mapOpen)drawMapStatic()}
+const MEMSAVE={};const slotGet=i=>MEMSAVE[i]||store.get('lab'+i,null);const slotSet=(i,v)=>{MEMSAVE[i]=v;store.set('lab'+i,v)};
+function labSave(i){const name=($('#labName')&&$('#labName').value.trim())||`Save ${i}`;const data=labEncode();slotSet(i,{name,at:Date.now(),n:labDevs().length,data});toast(`Saved to slot ${i}: ${name}`,'ok');openLab()}
+function labLoad(i){const s=slotGet(i);if(!s)return;try{labApply(labDecode(s.data));toast(`Loaded: ${s.name}`,'ok');$('#lab').hidden=true}catch(e){toast('Could not load: '+e.message,'err')}}
+function openLab(){if(document.pointerLockElement)document.exitPointerLock();let el=$('#lab');if(!el){el=document.createElement('section');el.id='lab';el.className='ov2';$('#app').appendChild(el)}el.hidden=false;
+ const free=st.mission&&st.mission.id==='sandbox',L=labDevs();
+ el.innerHTML=`<div class="mwrap"><header><h2>Lab</h2><button class="x" id="lclose" aria-label="Close">✕</button></header>
+ ${free?'':'<p class="note">Adding devices works in Free play. Loading a save switches to Free play.</p>'}
+ <h3 class="lh">Add a device <span class="mut">${L.length} / 8 on the bench</span></h3><div class="labadd">${LABT.map(t=>`<button data-add="${t[0]}" ${!free||L.length>=8?'disabled':''}><b>${t[1]}</b><span>${t[3]}</span></button>`).join('')}</div>
+ <h3 class="lh">On the bench</h3>${L.length?`<ul class="lablist">${L.map(d=>`<li><b>${esc(d.name)}</b><span class="mut">${esc(d.model)} · ${d.ifs.filter(f=>f.link).length} cable(s)</span><button data-open="${esc(d.id)}">Open</button><button data-rm="${esc(d.id)}">Remove</button></li>`).join('')}</ul>`:'<p class="mut">Nothing yet. New devices appear on the bench in the workshop, by the whiteboard, and on the map (M).</p>'}
+ <h3 class="lh">Save and load</h3><label class="labn">Name for this save<input id="labName" maxlength="40" placeholder="My VLAN lab" autocomplete="off"></label>
+ <div class="lslots">${[1,2,3].map(i=>{const s=slotGet(i);return `<div class="lslot"><b>Slot ${i}</b><span class="mut">${s?`${esc(s.name)} · ${s.n} bench device(s) · ${new Date(s.at).toLocaleString()}`:'Empty'}</span><div><button data-save="${i}" ${free?'':'disabled'}>Save here</button><button data-load="${i}" ${s?'':'disabled'}>Load</button></div></div>`}).join('')}</div>
+ <details class="labx"><summary>Share as text</summary><p class="mut">Copy your whole network as text to keep it or send it to someone. Paste text here to load it.</p><textarea id="labTxt" rows="4" spellcheck="false" placeholder="Paste a NetLab save here"></textarea><div><button id="labCopy" ${free?'':'disabled'}>Copy my network</button><button id="labPaste">Load pasted text</button><button id="labReset">Reset the office</button></div></details></div>`;
+ $('#lclose').onclick=()=>el.hidden=true;$$('#lab [data-add]').forEach(b=>b.onclick=()=>labAdd(b.dataset.add));$$('#lab [data-rm]').forEach(b=>b.onclick=()=>labRemove(b.dataset.rm));
+ $$('#lab [data-open]').forEach(b=>b.onclick=()=>{el.hidden=true;openPanel(NL.dev(b.dataset.open))});$$('#lab [data-save]').forEach(b=>b.onclick=()=>labSave(+b.dataset.save));$$('#lab [data-load]').forEach(b=>b.onclick=()=>labLoad(+b.dataset.load));
+ $('#labCopy').onclick=async()=>{const t=JSON.stringify(labEncode());$('#labTxt').value=t;try{await navigator.clipboard.writeText(t);toast('Copied. Paste it anywhere to keep it.','ok')}catch(e){$('#labTxt').select();toast('Select the text and copy it.','info')}};
+ $('#labPaste').onclick=()=>{try{labApply(labDecode(JSON.parse($('#labTxt').value)));toast('Network loaded.','ok');el.hidden=true}catch(e){toast('Could not load: '+(e.message||'bad text'),'err')}};
+ $('#labReset').onclick=()=>{loadMission('sandbox');for(const k in MAPPOS)if(!MAPPOS0[k])delete MAPPOS[k];el.hidden=true;toast('The office is back to its starting state.')}}
 
 function openMissions(){if(document.pointerLockElement)document.exitPointerLock();const el=$('#missions');el.hidden=false;
  const tab=st.mtab||'career';el.innerHTML=`<div class="mwrap"><header><h2>${tab==='career'?'Career':'All tickets'}</h2><div class="seg2"><button data-mt="career" class="${tab==='career'?'on':''}">Career</button><button data-mt="all" class="${tab==='all'?'on':''}">All tickets</button></div><button class="x" id="mclose" aria-label="Close">✕</button></header>${tab==='career'?careerHtml():`<div class="mgrid">${SC.MISSIONS.map((m,i)=>`<button class="mcard ${prog[m.id]?'done':''} ${st.mission===m?'cur':''}" data-id="${m.id}"><span class="mn">${m.id==='sandbox'?'∞':i+1}</span><span class="ml">${esc(m.lvl)}</span><b>${esc(m.title)}</b><span class="ms">${esc(m.story.slice(0,110))}${m.story.length>110?'…':''}</span>${prog[m.id]?'<span class="mdone">Solved</span>':''}</button>`).join('')}</div>`}</div>`;

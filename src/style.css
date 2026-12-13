@@ -269,3 +269,12 @@ button.pri{background:var(--g);border-color:var(--g);color:#06210f}button.pri:ho
 /* languages */
 [dir=rtl] .tk-s,[dir=rtl] ol,[dir=rtl] .tk-hint,[dir=rtl] h3,#npcSay[dir=rtl] p{font-family:"Noto Nastaliq Urdu","Noto Naskh Arabic","Geeza Pro","Segoe UI",var(--f);line-height:1.75}
 #ticket[dir=rtl] ol{padding-right:18px;padding-left:0}.tk-tr{font-size:12px;color:var(--a);margin:2px 0 6px}
+
+/* lab */
+#lab .lh{margin:16px 0 8px;font-size:14px;display:flex;gap:10px;align-items:baseline}#lab .lh .mut{font-weight:400;font-size:12px}
+.labadd{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:8px}.labadd button{display:grid;gap:3px;text-align:left;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:rgba(255,255,255,.04)}
+.labadd button:hover:not(:disabled){border-color:var(--g);background:rgba(52,199,89,.08)}.labadd button:disabled{opacity:.45}.labadd span{font-size:12px;color:var(--mut)}
+.lablist{list-style:none;margin:0;padding:0;display:grid;gap:6px}.lablist li{display:flex;gap:10px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px}.lablist .mut{flex:1;font-size:12.5px}
+.labn{display:grid;gap:4px;font-size:13px;color:var(--mut);max-width:360px;margin-bottom:8px}
+.lslots{display:grid;gap:6px}.lslot{display:flex;gap:12px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px}.lslot b{white-space:nowrap}.lslot .mut{flex:1;font-size:12.5px}.lslot div{display:flex;gap:6px;flex-shrink:0}.lslot button,.lablist button,.labx button{white-space:nowrap;padding:6px 12px}
+.labx{margin-top:14px}.labx summary{cursor:pointer;color:var(--mut)}.labx textarea{width:100%;font:12px var(--mono);margin:8px 0;background:rgba(0,0,0,.3);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px}.labx div{display:flex;gap:6px;flex-wrap:wrap}
