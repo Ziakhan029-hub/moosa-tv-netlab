@@ -151,6 +151,30 @@ const MISSIONS=[
   ['CORE learns a default route from OSPF (O*E2)',()=>NL.routesOf(d('CORE')).some(r=>r.type==='O*E2')],
   ['STAFF-PC1 opens http://example.com',()=>F('http:STAFF-PC1:example.com')]],
  hints:['On R1: router ospf 1 → network 10.0.0.0 0.0.0.3 area 0 → default-information originate','On CORE: router ospf 1 → network 10.0.0.0 0.255.255.255 area 0 → passive-interface vlan 10 (and 20, 99: no routers live there)','"show ip ospf neighbor" should say FULL. "show ip route" marks learned routes with O.']},
+{id:'m13',title:'The front desk becomes a branch',lvl:'Router-on-a-stick',who:'Front desk',
+ story:'The front desk is moving to its own subnet, 10.0.30.0/24, routed by R1 instead of CORE. R1 has one free port, so one cable must carry the VLAN as a trunk and R1 must route it on a subinterface. The old fiber uplink to CORE is already unplugged.',
+ setup(){NL.disconnect(NL.ifByName(d('ASW2'),'Gi0/2'));const r=d('RECEPTION');r.ifs[0].ip=0;r.ifs[0].mask=0;r.gw=0},
+ goals:[['Cable R1 Gi0/2 ⇄ ASW2 Gi0/1 and make ASW2 Gi0/1 a trunk',()=>{const f=NL.ifByName(d('R1'),'Gi0/2'),o=NL.peer(f);return !!o&&o.dev.id==='ASW2'&&o.name==='Gi0/1'&&o.sw.mode==='trunk'}],
+  ['R1 Gi0/2 is up with subinterface Gi0/2.10 (dot1Q 10, 10.0.30.1/24)',()=>{const x=d('R1').subs.get('Gi0/2.10');return !!x&&x.vlan===10&&NL.n2ip(x.ip)==='10.0.30.1'&&NL.ifUp(x)}],
+  ['RECEPTION gets 10.0.30.x from a DHCP pool on R1',()=>inNet('RECEPTION','10.0.30.')],
+  ['RECEPTION opens http://example.com (NAT inside on the subinterface)',()=>F('http:RECEPTION:example.com')]],
+ hints:['Straight Cat6 (2) from R1 Gi0/2 to ASW2 Gi0/1: Gigabit ports are auto-MDIX. On ASW2: interface g0/1 → switchport mode trunk','On R1: interface g0/2 → no shutdown → interface g0/2.10 → encapsulation dot1Q 10 → ip address 10.0.30.1 255.255.255.0 → ip nat inside','ip dhcp pool FRONTDESK → network 10.0.30.0 255.255.255.0 → default-router 10.0.30.1 → dns-server 8.8.8.8. Then ipconfig /renew on RECEPTION.']},
+{id:'m14',title:'A backup link without a loop',lvl:'Spanning tree',who:'Network team',
+ story:'Management wants a backup path between the two access switches. A second link makes a loop, and spanning tree will block one port to stop it. But the root bridge is ASW2, an old front-desk switch that wins only because it has the lowest MAC address. Make CORE the root.',
+ setup(){d('ASW2').bmac='00:0a:00:00:00:02'},
+ goals:[['Add a backup link ASW1 Fa0/23 ⇄ ASW2 Fa0/23 and make both ports trunks',()=>{const a=NL.ifByName(d('ASW1'),'Fa0/23'),b=NL.ifByName(d('ASW2'),'Fa0/23');return NL.peer(a)===b&&NL.linkUp(a)&&a.sw.mode==='trunk'&&b.sw.mode==='trunk'}],
+  ['Look at the tree: run show spanning-tree on ASW1',()=>F('cmd:ASW1:show spanning-tree')],
+  ['Make CORE the root bridge (lower its priority)',()=>{const c=d('CORE');return c.stp.prio<32768&&!!c.rootDev&&c.rootDev.id==='CORE'}],
+  ['One Fa0/23 port is blocking, and RECEPTION still pings 10.0.10.1',()=>(NL.ifByName(d('ASW1'),'Fa0/23').stp==='BLK'||NL.ifByName(d('ASW2'),'Fa0/23').stp==='BLK')&&F('ping:RECEPTION>10.0.10.1')]],
+ hints:['Crossover (3) from ASW1 Fa0/23 to ASW2 Fa0/23. Then on both switches: interface fa0/23 → switchport mode trunk','"This bridge is the root" shows who won. Lowest priority wins, then lowest MAC address.','On CORE: conf t → spanning-tree vlan 1 root primary (or spanning-tree vlan 1 priority 4096). Then on RECEPTION: ping 10.0.10.1']},
+{id:'m15',title:'Twice the uplink',lvl:'EtherChannel',who:'Staff office',
+ story:'The staff office uplink is full at lunchtime. Add a second uplink from CORE to ASW1. On its own, spanning tree would just block it, so bundle both links into one LACP EtherChannel and use them together.',
+ setup(){},
+ goals:[['Run fiber CORE Gi1/0/22 ⇄ ASW1 Gi0/2',()=>pairUp('CORE','Gi1/0/22','ASW1','Gi0/2')],
+  ['On both switches the two uplinks are trunks in channel-group 1 (LACP)',()=>['CORE:Gi1/0/1','CORE:Gi1/0/22','ASW1:Gi0/1','ASW1:Gi0/2'].every(k=>{const[a,b]=k.split(':');const f=NL.ifByName(d(a),b);return f.sw&&f.sw.mode==='trunk'&&f.ec&&f.ec.group===1&&/active|passive/.test(f.ec.mode)})],
+  ['Po1 is up: both links bundled (P) and none blocked by STP',()=>['Gi0/1','Gi0/2'].every(n=>{const f=NL.ifByName(d('ASW1'),n);return f.ecSt==='P'&&f.stp!=='BLK'})],
+  ['STAFF-PC1 opens http://intranet.moosa.local',()=>F('http:STAFF-PC1:intranet.moosa.local')]],
+ hints:['Fiber (4) from CORE Gi1/0/22 to ASW1 Gi0/2. Before bundling, show spanning-tree on ASW1 shows one uplink blocking.','On ASW1: interface range g0/1 - 2 → switchport mode trunk → channel-group 1 mode active','On CORE: interface range gi1/0/1, gi1/0/22 → switchport mode trunk → channel-group 1 mode active. Check with show etherchannel summary.']},
 {id:'sandbox',title:'Free play',lvl:'Sandbox',who:'You',story:'The whole office network works. Break it, rebuild it, trace packets, try your own designs.',setup(){},goals:[],hints:['Try: traceroute 8.8.8.8 from a staff PC, then watch the packets in the map view (M).']}
 ];
 // Guide arrow: which device each goal happens at. A function gets {carry:'DEVICE the held cable starts at'}.
@@ -158,7 +182,7 @@ const GO={m1:[c=>c.carry==='RECEPTION'?'ASW2':'RECEPTION','RECEPTION','RECEPTION
  m2:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m3:['ASW1','ASW1','GUEST-KIOSK','GUEST-KIOSK'],m4:['R1','R1','R1','STAFF-PC1'],
  m5:['STAFF-PC2','SRV-DNS','STAFF-PC2'],m6:['AP1','LAPTOP','LAPTOP'],m7:['CORE','CORE','CORE','GUEST-KIOSK'],
  m8:[c=>c.carry==='CORE'?'ASW2':'CORE','ASW2','RECEPTION','RECEPTION'],
- m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],m12:['R1','R1','CORE','STAFF-PC1'],
+ m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],m12:['R1','R1','CORE','STAFF-PC1'],m13:[c=>c.carry==='R1'?'ASW2':'R1','R1','R1','RECEPTION'],m14:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW1','CORE','RECEPTION'],m15:[c=>c.carry==='CORE'?'ASW1':'CORE','ASW1','CORE','STAFF-PC1'],
  m11:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW2','RECEPTION']};
 // a port-security violation means the kiosk must prove it works again afterwards
 NL.on(t=>{if(t==='psviol')delete NL.S.flags['http:GUEST-KIOSK:example.com']});

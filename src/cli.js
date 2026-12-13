@@ -13,6 +13,9 @@ function getIf(d,toks,i,create){const a=toks[i];if(!a)return null;let s=a,used=1
  if(/^[a-z]+$/i.test(a)&&toks[i+1]&&/^[\d\/\-.]+$/.test(toks[i+1])){s=a+toks[i+1];used=2}
  const m=s.toLowerCase().match(/^(v|vl|vla|vlan)(\d+)$/);
  if(m&&NL.isSwitchT(d.type)){const v=+m[1+1];return{f:NL.svi(d,v,create),used,svi:v}}
+ const po=s.toLowerCase().match(/^(po|port-channel|port|portc\w*)(\d+)$/);
+ if(po&&NL.isSwitchT(d.type)){const M=d.ifs.filter(f=>f.ec&&f.ec.group===+po[2]);return{f:M.length?{isPo:true,name:'Po'+po[2],members:M}:null,used}}
+ const sm=s.match(/^(.*\d)\.(\d+)$/);if(sm&&d.type==='router'){const par=NL.ifByName(d,sm[1]);return{f:par?NL.sub(par,+sm[2],create):null,used}}
  return{f:NL.ifByName(d,s),used}}
 function ifRange(d,rest){const out=[];for(const part of rest.split(',')){const t=part.trim().replace(/\s*-\s*/,'-');const m=t.match(/^([a-z]+)\s*([\d\/]*\/)?(\d+)(?:-(\d+))?$/i);if(!m)return null;
  const[,p,mid,a,b]=m;for(let i=+a;i<=+(b||a);i++){const f=NL.ifByName(d,p+(mid||'')+i);if(!f)return null;out.push(f)}}return out}
@@ -66,6 +69,8 @@ add(EX,'show ip ospf interface brief',(d,s,a,o)=>{if(!d.ospf)return o('% OSPF is
  for(const x of NL.ospfIfs(d))t+=pad(x.f.name,13)+pad(d.ospf.pid,6)+pad(x.area,16)+pad(N(x.f.ip)+'/'+mask2len(x.f.mask),19)+pad(x.f.ospfCost||1,6)+pad(x.passive?'DR':'P2P',6)+nb.filter(n=>!n.bad&&n.ifc===x.f).length+'/'+nb.filter(n=>!n.bad&&n.ifc===x.f).length+'\n';o(t)},'Interfaces running OSPF');
 add(EX,'show ip protocols',(d,s,a,o)=>{if(!d.ospf)return o('*** IP Routing is NSF aware ***\n(no routing protocol running)');const O=d.ospf;
  o(`Routing Protocol is "ospf ${O.pid}"\n  Router ID ${N(NL.rid(d))}\n  Routing for Networks:\n${O.nets.map(x=>`    ${N(x.ip)} ${N(x.wc)} area ${x.area}`).join('\n')}\n  Passive Interface(s):\n${O.passive.map(p=>'    '+p).join('\n')||'    (none)'}\n  Distance: (default is 110)`)},'Routing protocols');
+add(EX,'show spanning-tree [rest]',(d,s,a,o)=>{flag('cmd:'+d.name+':show spanning-tree');o(showStp(d))},'Spanning tree state');
+add(EX,'show etherchannel summary',(d,s,a,o)=>{flag('cmd:'+d.name+':show etherchannel');o(showEc(d))},'EtherChannel bundles');
 add(EX,'show version',(d,s,a,o)=>o(`NetLab OS Software, ${d.model}\nUptime is ${Math.floor(S.now/60)} minutes\n${d.ifs.filter(f=>f.kind!=='wifi').length} interfaces\nConfiguration register is 0x2102`),'System version');
 add(PR,'copy running-config startup-config',(d,s,a,o)=>{d.startup=runConf(d);d.saved=true;o('Destination filename [startup-config]?\nBuilding configuration...\n[OK]')},'Save the configuration');
 add(PR,'write memory',(d,s,a,o)=>{d.startup=runConf(d);d.saved=true;o('Building configuration...\n[OK]')},'Save the configuration');
@@ -76,7 +81,7 @@ add(EX,'exit',(d,s)=>{s.mode='user'},'Exit');
 /* config */
 add(CF,'hostname <word>',(d,s,a)=>{d.name=a[0];NL.emit('rename',d)},'Set system name');
 add(CF+' '+IF,'interface range <rest>',(d,s,a,o)=>{const L=ifRange(d,a[0]);if(!L||!L.length)return o('% Invalid interface range');s.ifs=L;s.mode='if'},'Configure a range of interfaces');
-add(CF+' '+IF,'interface <if>',(d,s,a,o)=>{s.ifs=[a[0]];s.mode='if'},'Select an interface');
+add(CF+' '+IF,'interface <if>',(d,s,a,o)=>{s.ifs=a[0].members?a[0].members.slice():[a[0]];s.mode='if'},'Select an interface');
 add(CF,'ip domain-name <word>',(d,s,a)=>{d.domain=a[0];NL.emit('cfg',d)},'Domain name (needed for RSA keys)');
 add(CF,'ip domain name <word>',(d,s,a)=>{d.domain=a[0];NL.emit('cfg',d)},'Domain name (needed for RSA keys)');
 add(CF,'no ip domain-name [rest]',(d)=>{d.domain=''},'Remove the domain name');
@@ -112,6 +117,12 @@ add('router','default-information originate',(d,s,a,o)=>{d.ospf.dio=true;if(!d.r
 add('router','no default-information originate',(d)=>{d.ospf.dio=false;NL.emit('cfg',d)},'Stop sharing the default route');
 add(IF,'ip ospf cost <n>',(d,s,a)=>each(s,f=>{f.ospfCost=a[0];NL.emit('cfg',d)}),'OSPF cost of this link');
 add(PR,'clear ip ospf process',(d,s,a,o)=>{o('Reset ALL OSPF processes? [no]: yes');d.nbrs=[];NL.ospfWatch()},'Restart OSPF');
+const stpOk=(d,o)=>{if(d.type!=='switch'&&d.type!=='l3switch'){o('% Spanning tree runs on switches');return false}return true};
+add(CF,'spanning-tree vlan <n> priority <n>',(d,s,a,o)=>{if(!stpOk(d,o))return;if(a[1]%4096||a[1]>61440)return o('% Bridge Priority must be in increments of 4096.\n% Allowed values are:\n  0     4096  8192  12288 16384 20480 24576 28672\n  32768 36864 40960 45056 49152 53248 57344 61440');d.stp.prio=a[1];NL.emit('cfg',d)},'Bridge priority (lower wins root)');
+add(CF,'spanning-tree vlan <n> root primary|secondary',(d,s,a,o)=>{if(!stpOk(d,o))return;NL.stpRun();const r=d.rootDev;if(a[1]==='secondary'){d.stp.prio=28672}else{d.stp.prio=r&&r!==d&&r.stp.prio<=24576?Math.max(0,r.stp.prio-4096):24576}o(`% Bridge priority set to ${d.stp.prio}`);NL.emit('cfg',d)},'Make this switch the root bridge');
+add(CF,'spanning-tree mode rapid-pvst|pvst|mst',(d,s,a)=>{d.stp.mode=a[0]},'Spanning tree flavour');
+add(CF,'no spanning-tree vlan <n>',(d,s,a,o)=>{if(!stpOk(d,o))return;d.stp.on=false;o('% Spanning tree is now OFF on this switch. A loop will cause a broadcast storm.');NL.emit('cfg',d)},'Turn spanning tree off');
+add(CF,'spanning-tree vlan <n>',(d,s,a,o)=>{if(!stpOk(d,o))return;d.stp.on=true;NL.emit('cfg',d)},'Turn spanning tree on');
 add(CF,'vlan <n>',(d,s,a,o)=>{if(!NL.isSwitchT(d.type))return o('% VLANs need a switch');if(a[0]<1||a[0]>4094)return o('% Bad VLAN id');if(!d.vlans.has(a[0]))d.vlans.set(a[0],'VLAN'+String(a[0]).padStart(4,'0'));s.vlan=a[0];s.mode='vlan';NL.emit('cfg',d)},'Create or edit a VLAN');
 add(CF,'no vlan <n>',(d,s,a,o)=>{if(a[0]===1)return o('%Default VLAN 1 may not be deleted.');d.vlans.delete(a[0]);NL.emit('cfg',d)},'Delete a VLAN');
 add(CF,'ip routing',(d,s,a,o)=>{if(d.type!=='l3switch'&&d.type!=='router')return o('% This switch cannot route (Layer 2 only)');d.ipRouting=true},'Enable IP routing');
@@ -168,6 +179,13 @@ add(IF,'switchport port-security mac-address sticky',(d,s,a,o)=>each(s,f=>{if(!p
 add(IF,'no switchport port-security mac-address sticky',(d,s)=>each(s,f=>{if(f.ps){f.ps.sticky=false;f.ps.macs=f.ps.macs.filter(m=>m.static)}}),'Stop sticky learning');
 add(IF,'switchport port-security mac-address <word>',(d,s,a,o)=>each(s,f=>{if(!psOk(f,o))return;const m=a[0].toLowerCase().replace(/[.\-:]/g,'').replace(/(..)(?!$)/g,'$1:');if(!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(m))return o('% Invalid MAC address');if(!f.ps.macs.some(x=>x.mac===m))f.ps.macs.push({mac:m,static:true});NL.emit('cfg',d)}),'Allow one MAC address');
 add(IF,'switchport port-security violation shutdown|restrict|protect',(d,s,a,o)=>each(s,f=>{if(psOk(f,o)){f.ps.viol=a[0];NL.emit('cfg',d)}}),'What to do with an unknown MAC');
+add(IF,'encapsulation dot1Q <n>',(d,s,a,o)=>each(s,f=>{if(!f.isSub)return o('% Configure encapsulation on a subinterface (for example interface g0/2.10)');if(a[0]<1||a[0]>4094)return o('% Bad VLAN id');f.vlan=a[0];NL.emit('cfg',d)}),'802.1Q VLAN for this subinterface');
+add(IF,'channel-group <n> mode active|passive|on|desirable|auto',(d,s,a,o)=>{if(!NL.isSwitchT(d.type))return o('% EtherChannel needs switch ports');each(s,f=>{if(!f.sw)return o(`% ${f.name} is not a switch port`);f.ec={group:a[0],mode:a[1]}});o(`Creating a port-channel interface Port-channel ${a[0]}`);NL.emit('cfg',d);NL.emit('links')},'Bundle ports into an EtherChannel');
+add(IF,'no channel-group',(d,s)=>{each(s,f=>{f.ec=null});NL.emit('cfg',d);NL.emit('links')},'Take ports out of the bundle');
+add(IF,'spanning-tree portfast',(d,s,a,o)=>{each(s,f=>{if(f.sw)f.portfast=true});o('%Warning: portfast should only be enabled on ports connected to a single host.')},'Skip listening/learning on host ports');
+add(IF,'no spanning-tree portfast',(d,s)=>each(s,f=>{f.portfast=false}),'Normal STP start-up');
+add(IF,'spanning-tree bpduguard enable',(d,s)=>{each(s,f=>{if(f.sw)f.bpduguard=true});NL.emit('cfg',d)},'Shut the port if a switch appears');
+add(IF,'no spanning-tree bpduguard enable',(d,s)=>each(s,f=>{f.bpduguard=false}),'Turn off BPDU guard');
 add(IF,'speed auto|10|100|1000',()=>{},'Port speed');
 add(IF,'duplex auto|full|half',()=>{},'Duplex');
 /* vlan */
@@ -192,7 +210,7 @@ const aclLine=(n,r)=>`access-list ${n} ${r.action} ${r.ext?r.proto+' ':''}${wcs(
 /* ---------- show output ---------- */
 function stat(f){if(!f.admin)return['administratively down','down'];if(f.err)return['down','down (err-disabled)'];const u=NL.ifUp(f);return[u?'up':'down',u?'up':'down']}
 function showIpBrief(d){let s='Interface              IP-Address      OK? Method Status                Protocol\n';
- const L=d.ifs.filter(f=>f.kind!=='wifi').concat([...d.svis.values()]);
+ const L=d.ifs.filter(f=>f.kind!=='wifi').concat([...d.svis.values()],[...d.subs.values()]);
  for(const f of L){const[a,b]=stat(f);s+=pad(f.name,23)+pad(f.ip?N(f.ip):'unassigned',16)+'YES '+pad(f.dhcpc?'DHCP':f.ip?'manual':'unset',7)+pad(a,22)+b+'\n'}return s}
 function showRoute(d){if(!d.ipRouting&&d.type!=='router')return 'Default gateway is '+(d.gw?N(d.gw):'not set')+'\n\nHost routing (no IP routing on this device)';
  let s='Codes: C - connected, S - static, O - OSPF, E2 - OSPF external type 2, * - candidate default\n\n';const rs=NL.routesOf(d);const def=rs.find(r=>r.mask===0);
@@ -225,6 +243,13 @@ function showPsIf(d,f){if(!f||!f.ps)return '% Invalid interface';const P=f.ps;
  return `Port Security              : ${P.on?'Enabled':'Disabled'}\nPort Status                : ${!P.on?'Secure-down':f.err?'Secure-shutdown':NL.ifUp(f)?'Secure-up':'Secure-down'}\nViolation Mode             : ${P.viol[0].toUpperCase()+P.viol.slice(1)}\nMaximum MAC Addresses      : ${P.max}\nTotal MAC Addresses        : ${P.macs.length}\nConfigured MAC Addresses   : ${P.macs.filter(m=>m.static).length}\nSticky MAC Addresses       : ${P.macs.filter(m=>m.sticky).length}\nLast Source Address        : ${P.last||(P.macs[0]||{}).mac||'0000.0000.0000'}\nSecurity Violation Count   : ${P.count}`}
 function showPsAddr(d){let s='          Secure Mac Address Table\n-----------------------------------------------------------\nVlan    Mac Address         Type                     Ports\n----    -----------         ----                     -----\n';
  for(const f of psPorts(d))for(const m of f.ps.macs)s+=pad(f.sw.vlan,8)+pad(m.mac,20)+pad(m.static?'SecureConfigured':m.sticky?'SecureSticky':'SecureDynamic',25)+f.name+'\n';return s}
+function showStp(d){if(d.type!=='switch'&&d.type!=='l3switch')return '% Not a switch';NL.stpRun();if(!d.stp.on)return 'Spanning tree instance(s) for vlan 1 does not exist.';const r=d.rootDev||d;
+ let t=`VLAN0001\n  Spanning tree enabled protocol ${d.stp.mode==='rapid-pvst'?'rstp':'ieee'}\n  Root ID    Priority    ${r.stp.prio+1}\n             Address     ${NL.bmac(r)}\n`+(r===d?'             This bridge is the root\n':`             Cost        ${d.rootCost}\n             Port        ${d.rootPort?d.rootPort.name:'-'} (${r.name})\n`)+
+ `\n  Bridge ID  Priority    ${d.stp.prio+1}  (priority ${d.stp.prio} sys-id-ext 1)\n             Address     ${NL.bmac(d)}\n\nInterface           Role Sts Cost      Prio.Nbr Type\n------------------- ---- --- --------- -------- --------------------------------\n`;
+ for(const f of d.ifs){if(!f.sw||!NL.linkUp(f)||!f.role)continue;t+=pad(f.name,20)+pad(f.role,5)+pad(f.stp,4)+pad(f.bun?3:/^Fa/.test(f.name)?19:4,10)+pad('128.'+(d.ifs.indexOf(f)+1),9)+(f.portfast?'P2p Edge':'P2p')+(f.bun?' (in '+f.bun.split(':')[1].replace(/^/,'Po')+')':'')+'\n'}return t}
+function showEc(d){const G=new Map();for(const f of d.ifs)if(f.ec){if(!G.has(f.ec.group))G.set(f.ec.group,[]);G.get(f.ec.group).push(f)}NL.stpRun();
+ let t='Flags:  D - down        P - bundled in port-channel\n        I - stand-alone s - suspended\n        S - Layer2      U - in use\n\nNumber of channel-groups in use: '+G.size+'\nGroup  Port-channel  Protocol    Ports\n------+-------------+-----------+-----------------------------------------------\n';
+ for(const[g,M]of G){const up=M.some(f=>f.ecSt==='P');const pr={active:'LACP',passive:'LACP',desirable:'PAgP',auto:'PAgP',on:'-'}[M[0].ec.mode];t+=pad(g,7)+pad('Po'+g+'(S'+(up?'U':'D')+')',14)+pad(pr,12)+M.map(f=>f.name+'('+f.ecSt+')').join('  ')+'\n'}return G.size?t:t+'(no channel groups)'}
 function showBind(d){let s='IP address       Client-ID/Hardware address  Lease expiration  Type\n';for(const p of d.pools)for(const[m,ip]of Object.entries(p.leases||{}))s+=pad(N(ip),17)+pad(m,28)+pad('1 day',18)+'Automatic\n';return s}
 function showNat(d){let s='Pro  Inside global         Inside local          Outside global\n';for(const[k,e]of d.nat.table)s+=pad(e.proto,5)+pad(N(e.pub)+':'+k.slice(1),22)+pad(N(e.ip)+':'+(e.port||e.id),22)+N(e.dst)+'\n';return d.nat.table.size?s:s+'(empty: no traffic has been translated yet)'}
 function showAcl(d){const ks=Object.keys(d.acls);if(!ks.length)return 'No access lists configured.';let s='';for(const n of ks){s+=`${+n<100?'Standard':'Extended'} IP access list ${n}\n`;d.acls[n].forEach((r,i)=>{s+=`    ${(i+1)*10} ${aclLine(n,r).replace(/^access-list \d+ /,'')}${r.hits?` (${r.hits} matches)`:''}\n`})}return s}
@@ -236,7 +261,8 @@ function runConf(d){const L=['Building configuration...','','Current configurati
  if(d.type==='l3switch'&&d.ipRouting)L.push('ip routing','!');
  for(const p of d.pools){L.push('ip dhcp pool '+p.name);if(p.mask)L.push(' network '+N(p.net)+' '+N(p.mask));if(p.gw)L.push(' default-router '+N(p.gw));if(p.dns)L.push(' dns-server '+N(p.dns));L.push('!')}
  if(NL.isSwitchT(d.type))for(const[v,n]of d.vlans)if(v!==1)L.push('vlan '+v,' name '+n,'!');
- for(const f of d.ifs.concat([...d.svis.values()])){if(f.kind==='wifi')continue;L.push('interface '+f.name);if(f.desc)L.push(' description '+f.desc);
+ if(d.type==='switch'||d.type==='l3switch'){if(d.stp.mode!=='pvst')L.push('spanning-tree mode '+d.stp.mode);if(!d.stp.on)L.push('no spanning-tree vlan 1');if(d.stp.prio!==32768)L.push('spanning-tree vlan 1 priority '+d.stp.prio);L.push('!')}
+ for(const f of d.ifs.concat([...d.svis.values()],[...d.subs.values()])){if(f.kind==='wifi')continue;L.push('interface '+f.name);if(f.desc)L.push(' description '+f.desc);if(f.isSub&&f.vlan)L.push(' encapsulation dot1Q '+f.vlan);if(f.ec)L.push(` channel-group ${f.ec.group} mode ${f.ec.mode}`);if(f.portfast)L.push(' spanning-tree portfast');if(f.bpduguard)L.push(' spanning-tree bpduguard enable');
   if(f.sw){if(f.sw.mode==='trunk'){L.push(' switchport mode trunk');if(f.sw.allowed)L.push(' switchport trunk allowed vlan '+f.sw.allowed.join(','));if(f.sw.native!==1)L.push(' switchport trunk native vlan '+f.sw.native)}else{if(f.sw.vlan!==1)L.push(' switchport access vlan '+f.sw.vlan);L.push(' switchport mode access')}}
   else{if(d.type==='l3switch'&&!f.isSvi)L.push(' no switchport');L.push(f.dhcpc?' ip address dhcp':f.ip?' ip address '+N(f.ip)+' '+N(f.mask):' no ip address')}
   if(f.ps&&f.ps.on){L.push(' switchport port-security');if(f.ps.max!==1)L.push(' switchport port-security maximum '+f.ps.max);if(f.ps.viol!=='shutdown')L.push(' switchport port-security violation '+f.ps.viol);if(f.ps.sticky)L.push(' switchport port-security mac-address sticky');
