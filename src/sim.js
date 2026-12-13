@@ -202,6 +202,41 @@ function threatTick(){const T=S.threat;if(!T.on)return;const isp=S.devs.find(d=>
 function beaconTick(){for(const d of S.devs){const B=d.beacon;if(!B||S.now<(B.next||0)||B.busy)continue;B.next=S.now+B.every;B.busy=true;B.tries=(B.tries||0)+1;
   http(d,'http://'+B.domain+'/gate.php').then(r=>{B.busy=false;if(r&&r.ok){B.lastOk=S.now;B.oks=(B.oks||0)+1}else B.lastFail=S.now})}
  for(const d of S.devs){const N=d.browse;if(!N||S.now<(N.next||0)||N.busy)continue;N.next=S.now+N.every;N.busy=true;http(d,'http://'+N.url).then(()=>{N.busy=false})}}
+/* ---------- web application (for the authorised pentest tickets) ---------- */
+function qparse(path){const i=path.indexOf('?');const o={};if(i<0)return o;for(const kv of path.slice(i+1).split('&')){if(!kv)continue;const j=kv.indexOf('=');const k=j<0?kv:kv.slice(0,j),v=j<0?'':kv.slice(j+1);let x=v.replace(/\+/g,' ');try{x=decodeURIComponent(x)}catch(e){}o[decodeURIComponent(k)]=x}return o}
+function sqlTok(q){const T=[];let i=0;while(i<q.length){const c=q[i];if(/\s/.test(c)){i++;continue}
+ if(c==="'"){let j=i+1,v='';for(;;){if(j>=q.length)throw new Error(`unclosed quotation mark after the character string '${q.slice(i+1)}'`);if(q[j]==="'"){if(q[j+1]==="'"){v+="'";j+=2;continue}break}v+=q[j++]}T.push({t:'s',v});i=j+1;continue}
+ if(c==='-'&&q[i+1]==='-'){break}if(c==='#'){break}if(c==='/'&&q[i+1]==='*'){const e=q.indexOf('*/',i+2);if(e<0)break;i=e+2;continue}
+ if(/[0-9]/.test(c)){let j=i;while(j<q.length&&/[0-9.]/.test(q[j]))j++;T.push({t:'n',v:q.slice(i,j)});i=j;continue}
+ if(/[A-Za-z_]/.test(c)){let j=i;while(j<q.length&&/[A-Za-z_0-9]/.test(q[j]))j++;const w=q.slice(i,j);T.push(/^(or|and|not)$/i.test(w)?{t:'k',v:w.toUpperCase()}:{t:'id',v:w.toLowerCase()});i=j;continue}
+ if(c==='<'&&q[i+1]==='>'||c==='!'&&q[i+1]==='='){T.push({t:'op',v:'!='});i+=2;continue}if(c==='='||c==='<'||c==='>'){T.push({t:'op',v:c});i++;continue}
+ if(c==='('||c===')'){T.push({t:c});i++;continue}if(c===';'){T.push({t:';'});i++;continue}throw new Error(`near '${q.slice(i,i+20)}'`)}return T}
+function sqlWhere(where,row){const T=sqlTok(where);let i=0;const pk=()=>T[i],nx=()=>T[i++];
+ const val=()=>{const t=nx();if(!t)throw new Error('near end of statement');if(t.t==='s'||t.t==='n')return t.v;if(t.t==='id'){if(!(t.v in row))throw new Error(`Unknown column '${t.v}' in 'where clause'`);return String(row[t.v])}if(t.t==='('){const v=or();if(!pk()||pk().t!==')')throw new Error("near ')'");nx();return v?'1':'0'}throw new Error(`near '${t.v||t.t}'`)};
+ const cmp=()=>{if(pk()&&pk().t==='k'&&pk().v==='NOT'){nx();return !cmp()}if(pk()&&pk().t==='('){const save=i;nx();const v=or();if(pk()&&pk().t===')'){nx();if(!pk()||pk().t!=='op')return v}i=save}
+  const a=val();const o=pk();if(!o||o.t!=='op')return a!==''&&a!=='0';nx();const b=val();const n=x=>/^\d+(\.\d+)?$/.test(x)?+x:x;const A=n(a),B=n(b);
+  return o.v==='='?A==B:o.v==='!='?A!=B:o.v==='<'?A<B:A>B};
+ const and=()=>{let v=cmp();while(pk()&&pk().t==='k'&&pk().v==='AND'){nx();const w=cmp();v=v&&w}return v};
+ const or=()=>{let v=and();while(pk()&&pk().t==='k'&&pk().v==='OR'){nx();const w=and();v=v||w}return v};
+ const r=or();if(pk()&&pk().t===';')throw new Error('multiple statements are not allowed');if(pk())throw new Error(`near '${pk().v||pk().t}'`);return r}
+const XSSRX=/<\s*script|on\w+\s*=|javascript:|<\s*img|<\s*svg|<\s*iframe/i;
+function webApp(d,p){const w=d.svc.web,A=w.app,path=p.http.path||'/',route=path.split('?')[0].replace(/\/+$/,'')||'/',q=qparse(path),from=n2ip(p.src);
+ if(route==='/')return{status:200,app:{kind:'home'}};
+ if(route==='/login'){if(q.user===undefined)return{status:200,title:'Staff portal: sign in',body:'',app:{kind:'login'}};
+  const user=q.user,pass=q.pass||'';let sql,rows=[],err=null;
+  if(A.patched.sqli){sql="SELECT * FROM users WHERE username=? AND password=?   -- parameters: ["+JSON.stringify(user)+", "+JSON.stringify(pass)+"]";rows=A.users.filter(u=>u.username===user&&u.password===pass)}
+  else{sql=`SELECT * FROM users WHERE username='${user}' AND password='${pass}'`;try{rows=A.users.filter(u=>sqlWhere(sql.slice(sql.indexOf('WHERE ')+6),u))}catch(e){err='SQL error: You have an error in your SQL syntax; '+e.message}}
+  const inj=/['"]|--|#|\/\*|\bor\b/i.test(user+' '+pass);const row=rows[0]||null;const real=row&&row.username===user&&row.password===pass;
+  if(row&&!real){S.flags['sqli:ok']=true;log(d,null,'drop',`WEB-4-AUTH_BYPASS: login as '${row.username}' from ${from} without the right password (SQL injection)`,null,true)}
+  else if(!row&&inj&&A.patched.sqli){S.flags['sqli:blocked']=true;log(d,null,'link',`WEB-6-LOGIN_FAILED: injection attempt from ${from} treated as plain text (prepared statement)`)}
+  else if(!row){S.flags['web:loginfail']=true;log(d,null,'drop',`WEB-5-LOGIN_FAILED: user '${user}' from ${from}`,null,true)}
+  emit('flags');return{status:row?200:401,title:row?'Staff portal: dashboard':'Staff portal: sign in',body:'',app:{kind:'login',ok:!!row,as:row&&row.username,role:row&&row.role,sql:A.debug?sql:null,err:A.debug?err:(err?'Something went wrong.':null),user}}}
+ if(route==='/search'){const t=q.q||'';const hits=A.notices.filter(n=>t&&n.toLowerCase().includes(t.toLowerCase().replace(/<[^>]*>/g,'').trim()||'\u0000'));const bad=XSSRX.test(t);
+  if(bad&&!A.patched.xss){S.flags['xss:ok']=true;log(d,null,'drop',`WEB-4-XSS: search text from ${from} was echoed into the page as HTML (reflected XSS)`,null,true)}
+  else if(bad){S.flags['xss:blocked']=true;log(d,null,'link',`WEB-6-ENCODED: search text from ${from} was HTML-encoded before output`)}else if(t)S.flags['web:search']=true;
+  emit('flags');const m=t.match(/<\s*script[^>]*>([\s\S]*?)<\s*\/\s*script\s*>/i)||t.match(/on\w+\s*=\s*["']?([^"'>]+)/i)||t.match(/javascript:([^"'>\s]+)/i);
+  return{status:200,title:'Staff portal: search',body:'',app:{kind:'search',q:t,hits,ran:bad&&!A.patched.xss?(m?m[1]:t):null,encoded:bad&&A.patched.xss}}}
+ return{status:404,title:'404 Not Found',body:`The page ${route} does not exist on this server.`,app:null}}
 function psCheck(d,f,fr){const P=f.ps;if(P.macs.some(m=>m.mac===fr.src))return true;
  if(P.macs.length<P.max){P.macs.push({mac:fr.src,sticky:P.sticky});log(d,f,'link',`Port security on ${f.name} learned ${fr.src}${P.sticky?' (sticky)':''}`);emit('cfg',d);return true}
  P.count++;P.last=fr.src;S.flags['psviol:'+d.name+':'+f.name]=true;
@@ -415,7 +450,7 @@ function local(d,f,p){
    return}
   ipOut(d,{src:p.dst,dst:p.src,ttl:64,sport:p.dport,dport:p.sport,vty:{id:p.vty.id,kind:k,ans:1,ok:!why,why,login:V.login},reply:true});return}
  if(p.http){if(p.http.status!==undefined||p.rst){wake('http'+p.http.id,p);return}
-  if(d.svc.web&&d.svc.web.on){const w=d.svc.web;ipOut(d,{src:p.dst,dst:p.src,ttl:64,sport:80,dport:p.sport,http:{id:p.http.id,status:200,title:w.title,body:w.body,host:p.http.host},reply:true});return}
+  if(d.svc.web&&d.svc.web.on){const w=d.svc.web;const A=w.app?webApp(d,p):null;ipOut(d,{src:p.dst,dst:p.src,ttl:64,sport:80,dport:p.sport,http:{id:p.http.id,status:A?A.status:200,title:A&&A.title||w.title,body:A&&A.body!==undefined?A.body:w.body,host:p.http.host,app:A?A.app:null},reply:true});return}
   ipOut(d,{src:p.dst,dst:p.src,ttl:64,dport:p.sport,http:{id:p.http.id,status:0,refused:true},reply:true,rst:true});return}}
 function rst(d,p){}
 function wake(k,v){const w=S.waiters.get(k);if(w){S.waiters.delete(k);w.res(v)}}
@@ -498,7 +533,7 @@ async function http(d,url){let host=url.replace(/^https?:\/\//,'').split('/')[0]
  const r=await resolve(d,host);if(r.err)return r;const id=S.seq++;const src=srcFor(d,r.ip);if(!src)return{err:'noroute'};
  ipOut(d,{src,dst:r.ip,ttl:64,sport:50000+(id%9000),dport:80,http:{id,host,path}});const a=await wait('http'+id,1+80*S.hop);
  if(!a)return{err:'timeout',ip:r.ip};if(a.http.refused)return{err:'refused',ip:r.ip};
- S.flags['http:'+d.name+':'+host.toLowerCase()]=true;return{ok:true,ip:r.ip,title:a.http.title,body:a.http.body}}
+ S.flags['http:'+d.name+':'+host.toLowerCase()]=true;return{ok:true,ip:r.ip,title:a.http.title,body:a.http.body,app:a.http.app||null,status:a.http.status}}
 
 async function vtyOpen(d,ip,kind){const id=S.seq++;const src=srcFor(d,ip);if(!src)return{err:'noroute'};
  ipOut(d,{src,dst:ip,ttl:64,sport:40000+(id%9000),dport:kind==='ssh'?22:23,vty:{id,kind}});const a=await wait('vty'+id,1+60*S.hop);
@@ -584,6 +619,6 @@ function scan(){return S.devs.filter(d=>d.type==='ap'&&d.wifi.on&&d.wifi.ssid).m
 function reset(){ospfSeen=new Map();S.threat={on:false,actors:[],ev:[],dnslog:false};hsrpAct.clear();raSig.clear();S.devs=[];S.links=[];S.ev=[];S.vis=[];S.log=[];S.cap=[];S.now=0;S.flags={};S.waiters.clear();emit('reset')}
 
 return{S,BC,ip2n,n2ip,len2mask,mask2len,validMask,same,net,isPrivate,mkDev,dev,ifByName,normIf,svi,l3ifs,ifUp,linkUp,peer,carries,connect,disconnect,
- tick,later,log,summary,vtyOpen,threatTick,clockStr,sevOf,ntpWatch,snmpReq,arpAttack,vlRange,parse6,parse6p,fmt6,net6,eui64,llOf,isLL,addrs6,glob6,routes6,lookup6,ping6,sendRS,v6Watch,isMine6,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
+ tick,later,log,summary,vtyOpen,sqlWhere,webApp,threatTick,clockStr,sevOf,ntpWatch,snmpReq,arpAttack,vlRange,parse6,parse6p,fmt6,net6,eui64,llOf,isLL,addrs6,glob6,routes6,lookup6,ping6,sendRS,v6Watch,isMine6,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
  on:f=>S.listeners.push(f),emit}
 })();

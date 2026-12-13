@@ -242,3 +242,12 @@ button.pri{background:var(--g);border-color:var(--g);color:#06210f}button.pri:ho
 #socMsg.ok{color:var(--g)}#socMsg.bad{color:var(--a)}
 @media (max-width:820px){.socg{grid-template-columns:1fr;grid-template-rows:auto auto auto}.socside{grid-row:auto;grid-column:auto}.socmap{height:240px}}
 .socbar label{display:flex;align-items:center;gap:6px;white-space:nowrap;flex:0 0 auto}.socbar label input{width:auto;flex:0 0 auto}
+
+/* staff portal pages */
+.portal h2{font-size:17px;margin:18px 0 8px}.pform{display:grid;gap:8px;max-width:360px}.pform.row{display:flex;max-width:520px}.pform label{display:grid;gap:4px;font-size:13px;color:#444}
+.pform input{background:#fff;color:#111;border:1px solid #c9c9c4;border-radius:8px;padding:8px 10px}.pform button{background:#1a8f45;color:#fff;border:0;border-radius:8px;padding:8px 14px;font-weight:600;justify-self:start}
+.portal .bad{color:#b3261e}.portal .okn{color:#1a7f3c}.portal .who{font-size:15px}.adm{margin:8px 0;padding-left:18px}.hits{padding-left:18px}.mut2{color:#888;list-style:none}
+.dbg{background:#1d2126;color:#d6e2ea;border-radius:8px;padding:10px 12px;font:12px/1.5 var(--mono);white-space:pre-wrap;word-break:break-all;margin-top:14px}.dbg.bad{background:#3a1512;color:#ffb4ab}
+.xss{background:#fde7e5;border:1px solid #f2b8b2;color:#7a1810;border-radius:8px;padding:10px 12px;margin:8px 0;font-size:14px}.xss code{color:#7a1810;font-weight:600}.chip2{background:#fde7e5;color:#7a1810;border-radius:6px;padding:1px 6px;font-size:13px}
+.wapp h3{margin:14px 0 6px;font-size:13px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}.wapp .code{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:8px 10px;margin-bottom:6px;cursor:pointer}
+.wapp .code:has(input:checked){border-color:var(--g);background:rgba(52,199,89,.07)}.wapp pre{margin:0;font:12px/1.5 var(--mono);white-space:pre-wrap;color:var(--ink);overflow-x:auto}.wapp .wlog{background:rgba(0,0,0,.3);border-radius:8px;padding:8px 10px;color:var(--mut)}

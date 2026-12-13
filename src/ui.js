@@ -142,14 +142,14 @@ function hud(){const h=st.hover;const html=hoverText(h);if(html!==lastHover){$('
 /* ---------- device panel ---------- */
 const TYPE_ICON={router:'router',l3switch:'switch',switch:'switch',firewall:'fw',ap:'ap',pc:'pc',laptop:'laptop',server:'server',printer:'printer',isp:'isp'};
 function tabsFor(d){const t=d.type;if(t==='router'||t==='switch'||t==='l3switch')return['Terminal','Ports','Info'];if(t==='firewall')return['Rules','Ports'];if(t==='isp')return['Terminal','Info','Ports'];if(t==='ap')return['Wireless','Ports'];
- if(t==='pc')return['Terminal','IP settings','Browser','Ports'];if(t==='laptop')return['Wi-Fi','Terminal','IP settings','Browser'];if(t==='server')return['Services','IP settings','Terminal','Ports'];if(t==='printer')return['IP settings','Ports'];return['Info','Ports']}
+ if(t==='pc')return['Terminal','IP settings','Browser','Ports'];if(t==='laptop')return['Wi-Fi','Terminal','IP settings','Browser'];if(t==='server')return['Services','IP settings','Terminal','Ports'].concat(d.svc.web&&d.svc.web.app?['Web app']:[]);if(t==='printer')return['IP settings','Ports'];return['Info','Ports']}
 function openPanel(d,tab){if(!d)return;if(document.pointerLockElement)document.exitPointerLock();st.panel=d;const tabs=tabsFor(d);st.tab=tab&&tabs.includes(tab)?tab:tabs[0];$('#panel').hidden=false;$('#app').classList.add('pan');renderPanel();S.flags['open:'+d.name]=true}
 function closePanel(){st.panel=null;$('#panel').hidden=true;$('#app').classList.remove('pan')}
 function renderPanel(){const d=st.panel;if(!d)return;const tabs=tabsFor(d);const up=d.ifs.some(f=>NL.linkUp(f));
  $('#panel').innerHTML=`<header><svg class="dico"><use href="#i-${TYPE_ICON[d.type]}"/></svg><div class="pt"><h2>${esc(d.name)}</h2><p>${esc(d.model)}</p></div><span class="chip ${up?'g':'r'}">${up?'online':'offline'}</span><button class="x" id="pclose" aria-label="Close">✕</button></header>
  <nav class="tabs">${tabs.map(t=>`<button class="${t===st.tab?'on':''}" data-tab="${t}">${t}</button>`).join('')}</nav><div class="pbody" id="pbody"></div>`;
  $('#pclose').onclick=closePanel;$$('#panel .tabs button').forEach(b=>b.onclick=()=>{st.tab=b.dataset.tab;renderPanel()});
- const B=$('#pbody');({Terminal:termTab,Ports:portsTab,Info:infoTab,'IP settings':ipTab,Browser:browserTab,'Wi-Fi':wifiTab,Services:svcTab,Rules:fwTab,Wireless:apTab})[st.tab](d,B)}
+ const B=$('#pbody');({Terminal:termTab,Ports:portsTab,Info:infoTab,'IP settings':ipTab,Browser:browserTab,'Wi-Fi':wifiTab,Services:svcTab,'Web app':webappTab,Rules:fwTab,Wireless:apTab})[st.tab](d,B)}
 
 /* terminal */
 function termOut(d,text,mode){d.term=d.term||[];if(mode==='clear'){d.term=[];}else if(mode==='inline'&&d.term.length){d.term[d.term.length-1]+=text}else for(const l of String(text).split('\n'))d.term.push(l);
@@ -203,12 +203,42 @@ function ipTab(d,B){const f=d.ifs.find(x=>x.kind==='wifi'&&x.link)||d.ifs[0];B.i
 /* browser */
 function browserTab(d,B){const b=d.browser||{url:'http://intranet.moosa.local'};B.innerHTML=`<div class="browser"><form id="bf" class="bar"><span class="lock">⌂</span><input id="burl" value="${esc(b.url)}" aria-label="Address"><button class="pri">Go</button></form><div class="page" id="bpage">${pageHtml(b)}</div></div>
  <div class="chips">${['http://intranet.moosa.local','http://example.com','http://moosa.tv','http://10.0.99.20'].map(u=>`<button data-u="${u}">${u.replace('http://','')}</button>`).join('')}</div>`;
- const go=async u=>{if(!/^https?:\/\//.test(u))u='http://'+u;d.browser={url:u,loading:true};$('#bpage').innerHTML=pageHtml(d.browser);const r=await NL.http(d,u);d.browser={url:u,res:r};if(st.panel===d&&st.tab==='Browser')$('#bpage').innerHTML=pageHtml(d.browser);checkSoon()};
+ const go=async u=>{if(!/^https?:\/\//.test(u))u='http://'+u;d.browser={url:u,loading:true};$('#bpage').innerHTML=pageHtml(d.browser);const r=await NL.http(d,u);d.browser={url:u,res:r};if(st.panel===d&&st.tab==='Browser'){$('#bpage').innerHTML=pageHtml(d.browser);$('#burl').value=u;wire()}checkSoon()};
+ const wire=()=>$$('#bpage form[data-app]').forEach(f=>f.onsubmit=e=>{e.preventDefault();const h=(d.browser.url.match(/^https?:\/\/([^/?#]+)/)||[,'intranet.moosa.local'])[1];const v=n=>encodeURIComponent(f.elements[n].value);go(f.dataset.app==='login'?`http://${h}/login?user=${v('user')}&pass=${v('pass')}`:`http://${h}/search?q=${v('q')}`)});wire();
  $('#bf').onsubmit=e=>{e.preventDefault();go($('#burl').value.trim())};$$('#pbody .chips [data-u]').forEach(x=>x.onclick=()=>{$('#burl').value=x.dataset.u;go(x.dataset.u)})}
 function pageHtml(b){if(b.loading)return `<div class="loading"><span class="spin"></span>Connecting to ${esc(b.url.replace(/^https?:\/\//,''))}… watch the packets travel.</div>`;if(!b.res)return '<div class="blank">Type an address and press Go.</div>';const r=b.res;
+ if(r.ok&&r.app)return appHtml(r);
  if(r.ok)return `<article><h1>${esc(r.title)}</h1><p>${esc(r.body)}</p><footer>Served by ${N(r.ip)}</footer></article>`;
  const E={nx:['DNS_PROBE_FINISHED_NXDOMAIN','The DNS server does not know this name.'],nodns:['DNS_PROBE_NO_SERVER','This computer has no DNS server set.'],noroute:['ERR_ADDRESS_UNREACHABLE','No route: check the IP address and default gateway.'],timeout:['ERR_CONNECTION_TIMED_OUT','No answer. Something along the path drops the packets.'],refused:['ERR_CONNECTION_REFUSED','The host answered but has no web server.']}[r.err]||['ERR_FAILED',''];
  return `<div class="err"><h1>This site can't be reached</h1><p>${esc(E[1])}</p><code>${E[0]}</code></div>`}
+function appHtml(r){const a=r.app,foot=`<footer>Served by ${N(r.ip)} · HTTP ${r.status}</footer>`;
+ const login=(msg)=>`<form data-app="login" class="pform"><label>Username<input name="user" autocomplete="off" spellcheck="false"></label><label>Password<input name="pass" type="text" autocomplete="off" spellcheck="false"></label><button>Sign in</button></form>${msg||''}`;
+ const search=(v)=>`<form data-app="search" class="pform row"><input name="q" placeholder="Search notices" value="${esc(v||'')}" autocomplete="off" spellcheck="false"><button>Search</button></form>`;
+ const dbg=a.sql?`<pre class="dbg"><b>Debug (developer left it on):</b>\n${esc(a.sql)}</pre>`:'';const er=a.err?`<pre class="dbg bad">${esc(a.err)}</pre>`:'';
+ if(a.kind==='home')return `<article class="portal"><h1>${esc(r.title)}</h1><p>${esc(r.body)}</p><h2>Staff sign-in</h2>${login()}<h2>Notice board</h2>${search()}${foot}</article>`;
+ if(a.kind==='login'){if(a.ok)return `<article class="portal"><h1>Dashboard</h1><p class="who">Signed in as <b>${esc(a.as)}</b> (${esc(a.role)})</p><ul class="adm"><li>Staff records (214)</li><li>Exam papers, Grade 10</li><li>Payroll export</li><li>Change any password</li></ul>${dbg}${foot}</article>`;
+  return `<article class="portal"><h1>Staff sign-in</h1>${a.user!==undefined?'<p class="bad">Wrong username or password.</p>':''}${login()}${dbg}${er}${foot}</article>`}
+ if(a.kind==='search'){const head=a.ran?`<h2>Results for <span class="chip2">[HTML from the address bar was inserted here]</span></h2><div class="xss">⚠ The page ran a script that came from the address bar: <code>${esc(a.ran)}</code><br>Anyone who opens this link runs it. An attacker can send it to a teacher and steal their signed-in session.</div>`
+  :a.encoded?`<h2>Results for “${esc(a.q)}”</h2><p class="okn">The search text was HTML-encoded, so the browser shows it as text and nothing runs.</p>`:`<h2>Results for “${esc(a.q)}”</h2>`;
+  return `<article class="portal"><h1>Notice board</h1>${search(a.q)}${head}<ul class="hits">${a.hits.map(h=>`<li>${esc(h)}</li>`).join('')||'<li class="mut2">No notices match.</li>'}</ul>${foot}</article>`}
+ return `<article><h1>${esc(r.title)}</h1><p>${esc(r.body)}</p>${foot}</article>`}
+function webappTab(d,B){const A=d.svc.web.app;const S=NL.S;
+ B.innerHTML=`<div class="form wapp"><p class="note">Source of the staff portal on ${esc(d.name)}. Pick how each page handles visitor input, then deploy.</p>
+ <h3>login.php: checking the password</h3>
+ <label class="code"><input type="radio" name="wq" value="0" ${A.patched.sqli?'':'checked'}><pre>$sql = "SELECT * FROM users WHERE username='" . $_GET['user'] .
+        "' AND password='" . $_GET['pass'] . "'";
+$row = $db->query($sql)->fetch();</pre></label>
+ <label class="code"><input type="radio" name="wq" value="1" ${A.patched.sqli?'checked':''}><pre>$stmt = $db->prepare("SELECT * FROM users WHERE username = ? AND password = ?");
+$stmt->execute([$_GET['user'], $_GET['pass']]);
+$row = $stmt->fetch();</pre></label>
+ <h3>search.php: showing what was searched</h3>
+ <label class="code"><input type="radio" name="wx" value="0" ${A.patched.xss?'':'checked'}><pre>echo "&lt;h2&gt;Results for " . $_GET['q'] . "&lt;/h2&gt;";</pre></label>
+ <label class="code"><input type="radio" name="wx" value="1" ${A.patched.xss?'checked':''}><pre>echo "&lt;h2&gt;Results for " . htmlspecialchars($_GET['q'], ENT_QUOTES, 'UTF-8') . "&lt;/h2&gt;";</pre></label>
+ <label class="tl"><input type="checkbox" id="wdbg" ${A.debug?'checked':''}> Show SQL queries and errors to visitors (debug mode)</label>
+ <button class="pri" id="wdep">Deploy</button>
+ <h3>Web server log</h3><pre class="wlog">${esc(S.log.filter(l=>l.dev===d.name&&/^WEB-/.test(l.text)).slice(-8).map(l=>l.text).join('\n')||'(no requests yet)')}</pre></div>`;
+ $('#wdep').onclick=()=>{const q=$('input[name=wq]:checked').value==='1',x=$('input[name=wx]:checked').value==='1',dbg=$('#wdbg').checked;const ch=[];if(q!==A.patched.sqli)ch.push(q?'login uses a prepared statement':'login builds SQL by joining strings');if(x!==A.patched.xss)ch.push(x?'search output is HTML-encoded':'search output is raw');if(dbg!==A.debug)ch.push(dbg?'debug on':'debug off');
+  A.patched.sqli=q;A.patched.xss=x;A.debug=dbg;NL.log(d,null,'link','WEB-5-DEPLOY: new version of the staff portal'+(ch.length?': '+ch.join(', '):' (no changes)'));NL.emit('cfg',d);toast('Deployed.','ok');renderPanel();checkSoon()}}
 /* wifi */
 function wifiTab(d,B){const w=d.ifs.find(f=>f.kind==='wifi');const nets=NL.scan();const cs=d.wcfg;
  B.innerHTML=`<div class="wifi"><p class="stat">${w.link?`Connected to <b>${esc(cs.ssid)}</b> · ${w.ip?N(w.ip):'getting address…'}`:cs.state==='badpass'?'<b class="warn">Wrong password.</b>':cs.state==='notfound'?'<b class="warn">That network is not in range.</b>':'Not connected'}</p>
