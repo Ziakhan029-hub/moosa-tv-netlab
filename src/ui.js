@@ -6,6 +6,16 @@ const N=NL.n2ip,I=NL.ip2n,S=NL.S;
 const store={get(k,d){try{const v=localStorage.getItem('netlab-'+k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem('netlab-'+k,JSON.stringify(v))}catch(e){}}};
 const CFG=Object.assign({quality:'high',speed:'normal',sens:1,invert:false,sound:true,guide:true},store.get('cfg',{}));
 const prog=store.get('progress',{});
+const XP=Object.assign({total:0,hints:{},paid:{}},store.get('xp',{}));
+const RANKS=[[0,'Intern'],[150,'Junior Technician'],[350,'Network Technician'],[600,'Network Engineer'],[850,'Senior Engineer'],[1050,'Network Architect']];
+const rankOf=x=>{let r=RANKS[0],nx=null;for(let i=0;i<RANKS.length;i++)if(x>=RANKS[i][0]){r=RANKS[i];nx=RANKS[i+1]||null}return{name:r[1],next:nx}};
+const hintCost=i=>10*(i+1),BASE_XP=100;
+const spentOn=id=>{let n=0;for(let i=0;i<(XP.hints[id]||0);i++)n+=hintCost(i);return n};
+const rewardOf=m=>m&&m.goals.length?Math.max(20,BASE_XP-spentOn(m.id)):0;
+function xpBadge(){const r=rankOf(XP.total);const el=$('#xpb');if(el)el.innerHTML=`<b>${XP.total} XP</b><span>${esc(r.name)}</span>`+(r.next?`<i style="--p:${Math.round(100*(XP.total-RANKS.find(x=>x[1]===r.name)[0])/(r.next[0]-RANKS.find(x=>x[1]===r.name)[0]))}%"></i>`:'')}
+for(const id in prog)if(prog[id]&&XP.paid[id]===undefined){XP.paid[id]=BASE_XP;XP.total+=BASE_XP}store.set('xp',XP);
+const isNetDev=d=>d&&(d.type==='router'||d.type==='switch'||d.type==='l3switch');
+const isCable=t=>t==='cu'||t==='xo'||t==='fiber';
 const SPEEDS={slow:.9,normal:.38,fast:.1};
 const st={tool:'hand',pending:null,hover:null,panel:null,tab:null,mission:null,hintI:0,started:false,locked:false,drag:null,keys:{},yaw:-Math.PI/2,pitch:-.05,pos:[21.5,1.65,7.2],vel:[0,0],bob:0,t:0,lastPick:null,undo:null,mapOpen:false,capOpen:false,aiOpen:false,capFilter:'all',capSel:null,touch:false,introT:0};
 const cam={pos:[0,1.65,0],yaw:0,pitch:0,fov:1.2};
@@ -19,7 +29,7 @@ function qualityOf(q){return q==='low'?{scale:.7,msaa:false,bloom:false,shadow:1
 NL.S.hop=SPEEDS[CFG.speed]||.38;
 
 function settle(sec){const h=S.hop;S.hop=.01;S.capOff=true;for(let i=0;i<sec*40;i++)NL.tick(.025);S.hop=h;S.capOff=false;S.vis=[];S.cap=[];S.log=[]}
-function loadMission(id){const m=SC.MISSIONS.find(x=>x.id===id)||SC.MISSIONS[SC.MISSIONS.length-1];st.mission=m;st.hintI=0;st.done=false;
+function loadMission(id){const m=SC.MISSIONS.find(x=>x.id===id)||SC.MISSIONS[SC.MISSIONS.length-1];st.mission=m;st.hintI=Math.min(m.hints.length,XP.hints[m.id]||0);st.hintShown=st.hintI>0;st.done=false;
  SC.build();settle(6);m.setup();settle(.3);for(const d of S.devs){d.term=[];d.sess=null;d.browser=null}
  S.flags={};st.pending=null;closePanel();WORLD.build();renderTicket();drawBoard();toast(`Mission: ${m.title}`,'info');
  const spawn=m.spawn||[21.5,1.65,7.2];st.pos=spawn.slice();st.yaw=-Math.PI/2;st.pitch=-.05;store.set('last',id)}
@@ -40,11 +50,20 @@ function sfx(kind){if(!AC||!CFG.sound)return;const t=AC.currentTime;const o=AC.c
 let toastT=null;function toast(msg,kind){const el=$('#toast');el.textContent=msg;el.className='toast show '+(kind||'');clearTimeout(toastT);toastT=setTimeout(()=>el.className='toast',kind==='err'?4800:3200)}
 
 /* ---------- controls ---------- */
-const TOOLS=[['hand','Hand','Open devices, unplug cables'],['cu','Cat6 cable','Copper RJ45 patch cable'],['fiber','Fiber','LC fiber for SFP ports'],['tester','Tester','Check a port']];
-function setTool(t){st.tool=t;if(t!=='cu'&&t!=='fiber')st.pending=null;$$('#hotbar .slot').forEach(b=>b.classList.toggle('on',b.dataset.t===t))}
-$('#hotbar').innerHTML=TOOLS.map(([k,n,h],i)=>`<button class="slot" data-t="${k}" title="${h}"><span class="key">${i+1}</span><svg class="ico"><use href="#i-${k}"/></svg><span class="nm">${n}</span></button>`).join('');
-$$('#hotbar .slot').forEach(b=>b.onclick=e=>{e.stopPropagation();setTool(b.dataset.t)});setTool('hand');
-const anyOverlay=()=>st.panel||st.mapOpen||st.capOpen||st.aiOpen||!st.started||!$('#missions').hidden||!$('#settings').hidden;
+const TOOLS=[['hand','Hand','Empty hand','Empty hand. Open devices, press buttons, pull cables out.'],
+ ['cu','Straight','Cat6 straight-through cable','Cat6 straight-through. Pins 1-2 and 3-6 run straight across. Joins unlike devices: PC, server, printer or router to a switch.'],
+ ['xo','Crossover','Cat6 crossover cable','Cat6 crossover. The transmit and receive pairs swap ends. Joins like devices: switch to switch, PC to PC, PC to router, on ports without auto-MDIX.'],
+ ['fiber','Fiber','LC-LC fiber cable','Multimode LC-LC fiber for the SFP cages. Long runs and uplinks at 1 Gb/s.'],
+ ['console','Console','Console cable to your laptop','Rollover console cable (RJ45 to USB). Plug it into a router or switch and a terminal session (9600 baud) opens on your laptop. Network devices have no screen of their own.'],
+ ['tester','Tester','Cable tester','Cable tester. Shows link state, cable type and wiring faults on any port.']];
+function setTool(t){st.tool=t;if(!isCable(t))st.pending=null;$('#bag').hidden=true;$$('#hotbar .slot').forEach(b=>b.classList.toggle('on',b.dataset.t===t))}
+$('#hotbar').innerHTML=TOOLS.map(([k,n,h],i)=>`<button class="slot" data-t="${k}" title="${h}"><span class="key">${i+1}</span><svg class="ico"><use href="#i-${k}"/></svg><span class="nm">${n}</span></button>`).join('')+`<button class="slot bagb" id="bagBtn" title="Equipment bag (B)"><span class="key">B</span><svg class="ico"><use href="#i-bag"/></svg><span class="nm">Bag</span></button>`;
+$('#bagBtn').onclick=e=>{e.stopPropagation();toggleBag()};
+function toggleBag(on){const el=$('#bag');on=on===undefined?el.hidden:on;if(on&&document.pointerLockElement)document.exitPointerLock();el.hidden=!on;if(!on)return;
+ el.innerHTML=`<div class="bagw"><header><h2>Equipment bag</h2><span class="mut">${TOOLS.length} items</span><button class="x" id="bagx" aria-label="Close">✕</button></header><div class="bagl">${TOOLS.map(([k,n,h,dsc],i)=>`<button class="bi ${st.tool===k?'on':''}" data-t="${k}"><svg class="ico"><use href="#i-${k}"/></svg><span class="bt"><b>${esc(h[0].toUpperCase()+h.slice(1))}</b><span>${esc(dsc)}</span></span><kbd>${i+1}</kbd></button>`).join('')}</div><p class="note">Press B to open the bag, 1 to ${TOOLS.length} to pick an item.</p></div>`;
+ $('#bagx').onclick=()=>toggleBag(false);$$('#bag .bi').forEach(b=>b.onclick=()=>{setTool(b.dataset.t);toast(TOOLS.find(t=>t[0]===b.dataset.t)[2]+' in hand.')})}
+$$('#hotbar .slot[data-t]').forEach(b=>b.onclick=e=>{e.stopPropagation();setTool(b.dataset.t)});setTool('hand');
+const anyOverlay=()=>st.panel||st.mapOpen||st.capOpen||st.aiOpen||!st.started||!$('#missions').hidden||!$('#settings').hidden||!$('#bag').hidden;
 function lock(){if(anyOverlay()||st.touch)return;audio();try{const p=cv.requestPointerLock&&cv.requestPointerLock({unadjustedMovement:false});if(p&&p.catch)p.catch(()=>{st.noLock=true})}catch(e){st.noLock=true}}
 document.addEventListener('pointerlockchange',()=>{st.locked=document.pointerLockElement===cv;$('#app').classList.toggle('locked',st.locked);if(!st.locked)st.keys={}});
 document.addEventListener('pointerlockerror',()=>{st.noLock=true;toast('Mouse lock is blocked here: drag to look, click to use.','info')});
@@ -55,11 +74,12 @@ cv.addEventListener('contextmenu',e=>e.preventDefault());
 function look(dx,dy){const s=.0022*CFG.sens;st.yaw+=dx*s;st.pitch-=dy*s*(CFG.invert?-1:1);st.pitch=Math.max(-1.45,Math.min(1.45,st.pitch))}
 const typing=()=>{const a=document.activeElement;return a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT'||a.isContentEditable)};
 window.addEventListener('keydown',e=>{if(typing()){if(e.key==='Escape')document.activeElement.blur();return}const k=e.key.toLowerCase();
- if(k==='escape'){if(st.panel)closePanel();else if(st.mapOpen)toggleMap(false);else if(st.capOpen)toggleCap(false);else if(st.aiOpen)toggleAi(false);else if(!$('#missions').hidden)$('#missions').hidden=true;else if(!$('#settings').hidden)$('#settings').hidden=true;return}
+ if(k==='escape'){if(!$('#bag').hidden)toggleBag(false);else if(st.panel)closePanel();else if(st.mapOpen)toggleMap(false);else if(st.capOpen)toggleCap(false);else if(st.aiOpen)toggleAi(false);else if(!$('#missions').hidden)$('#missions').hidden=true;else if(!$('#settings').hidden)$('#settings').hidden=true;return}
  if(!st.started)return;
  if(k==='m'){toggleMap();return}if(k==='p'){toggleCap();return}if(k==='h'){toggleAi();return}
+ if(k==='b'){toggleBag();return}
  if(st.panel||st.mapOpen)return;
- st.keys[k]=true;if(['1','2','3','4'].includes(k))setTool(TOOLS[+k-1][0]);if(k==='e'&&st.hover)openPanel(st.hover.dev);if(k==='q'){st.pending=null;toast('Cable dropped.')}
+ st.keys[k]=true;if(/^[1-9]$/.test(k)&&TOOLS[+k-1])setTool(TOOLS[+k-1][0]);if(k==='e'&&st.hover)openPanel(st.hover.dev);if(k==='q'){st.pending=null;toast('Cable dropped.')}
  if(k==='z'&&st.undo){const u=st.undo;st.undo=null;const er=NL.connect(u.a,u.b,u.kind);if(!er){toast('Cable put back.');sfx('plug')}}
  if(k==='g'){const nx=st.mission&&st.mission.hints;if(nx)showHint()}
  if([' ','arrowup','arrowdown','arrowleft','arrowright'].includes(k))e.preventDefault()});
@@ -71,16 +91,19 @@ function use(button){if(!st.started||anyOverlay())return;const h=st.hover;
  if(!h)return;
  if(st.tool==='hand'){if(h.port&&h.port.ifc.link){unplug(h.port);return}openPanel(h.dev);return}
  if(st.tool==='tester'){if(h.port)tester(h.port);else openPanel(h.dev);return}
+ if(st.tool==='console'){consoleTo(h.dev);return}
  if(!h.port){if(st.pending)toast('Aim at a port to plug the other end in.');else openPanel(h.dev);return}
  const P=h.port,f=P.ifc;
  if(!st.pending){if(f.link){toast(`${f.dev.name} ${f.name} already has a cable. Hold the hand (1) and click it to unplug.`,'err');sfx('err');return}
-  if(f.kind!==st.tool){toast(st.tool==='fiber'?`${f.name} is an RJ45 copper port. Fiber needs an SFP port.`:`${f.name} is an SFP fiber port. Use the fiber cable (3).`,'err');sfx('err');return}
+  if(f.kind!==(st.tool==='xo'?'cu':st.tool)){toast(st.tool==='fiber'?`${f.name} is an RJ45 copper port. Fiber needs an SFP port.`:`${f.name} is an SFP fiber port. Use the fiber cable (4).`,'err');sfx('err');return}
   st.pending=P;sfx('plug');toast(`Cable plugged into ${f.dev.name} ${f.name}. Now click the port at the other end.`);return}
  if(P===st.pending){st.pending=null;sfx('unplug');toast('Cable removed.');return}
  const er=NL.connect(st.pending.ifc,f,st.tool);if(er){toast(er,'err');sfx('err');return}
- sfx('plug');toast(`Connected ${st.pending.ifc.dev.name} ${st.pending.ifc.name} ⇄ ${f.dev.name} ${f.name}`,'ok');st.pending=null;checkSoon()}
+ const bad=NL.wiringNote(f);if(bad){sfx('err');toast(`Plugged in, but the link LEDs stay dark. ${bad}`,'err')}else{sfx('plug');toast(`Connected ${st.pending.ifc.dev.name} ${st.pending.ifc.name} ⇄ ${f.dev.name} ${f.name}`,'ok')}st.pending=null;checkSoon()}
+function consoleTo(d){if(!isNetDev(d)){toast(`${d.name} has no console port. Console cables are for routers and switches. Press E to open it.`,'err');sfx('err');return}
+ const was=d.con;d.con=true;sfx('plug');if(!was){d.term=[];toast(`Console cable in ${d.name}. Terminal session open on your laptop.`,'ok')}openPanel(d,'Terminal');S.flags['console:'+d.name]=true}
 function unplug(P){const f=P.ifc,o=NL.peer(f);st.undo={a:f,b:o,kind:f.link.kind};NL.disconnect(f);sfx('unplug');toast(`Unplugged ${f.dev.name} ${f.name} ⇄ ${o.dev.name} ${o.name}. Press Z to undo.`)}
-function tester(P){const f=P.ifc,o=NL.peer(f),up=NL.linkUp(f);const rows=[['Port',`${f.dev.name} ${f.name}`],['Type',f.kind==='fiber'?'SFP fiber (1000BASE-SX)':'RJ45 copper'],['Link',f.link?(up?'UP':'DOWN (other end shut?)'):'No cable'],
+function tester(P){const f=P.ifc,o=NL.peer(f),up=NL.linkUp(f),bad=NL.wiringNote(f);const rows=[['Port',`${f.dev.name} ${f.name}${/^Gi/.test(f.name)?' (auto-MDIX)':''}`],['Type',f.kind==='fiber'?'SFP fiber (1000BASE-SX)':'RJ45 copper'],f.link&&f.kind==='cu'?['Cable',f.link.kind==='xo'?'Crossover (1↔3, 2↔6)':'Straight-through (1-1, 2-2)']:null,['Link',f.link?(up?'UP':bad?'DOWN: wrong cable type':f.err||o&&o.err?'DOWN: port err-disabled':'DOWN (other end shut?)'):'No cable'],bad?['Why',bad]:null,
  ['Admin',f.admin?'enabled':'shutdown'],o?['Other end',`${o.dev.name} ${o.name}`]:null,f.sw?['Switchport',f.sw.mode==='trunk'?'trunk (802.1Q)':'access VLAN '+f.sw.vlan+(f.dev.vlans.has(f.sw.vlan)?'':' (VLAN missing!)')]:null,
  f.ip?['IP',N(f.ip)+'/'+NL.mask2len(f.mask)]:null,['Counters',`${f.rx} in · ${f.tx} out`]].filter(Boolean);
  $('#tester').innerHTML=`<div class="tt-h">Cable tester</div>`+rows.map(r=>`<div class="tt-r"><span>${esc(r[0])}</span><b>${esc(r[1])}</b></div>`).join('');$('#tester').hidden=false;clearTimeout(st.testT);st.testT=setTimeout(()=>$('#tester').hidden=true,6000)}
@@ -108,13 +131,13 @@ function move(dt){let fx=0,fz=0;const k=st.keys;if(k.w||k.arrowup)fz+=1;if(k.s||
 function hoverText(h){if(!h)return '';const d=h.dev;
  if(h.port){const f=h.port.ifc,o=NL.peer(f);const up=NL.linkUp(f);
   const bits=[f.kind==='fiber'?'SFP fiber':'RJ45',f.sw?(f.sw.mode==='trunk'?'trunk':'VLAN '+f.sw.vlan):f.ip?N(f.ip)+'/'+NL.mask2len(f.mask):'',o?`→ ${o.dev.name} ${o.name}`:'empty'].filter(Boolean);
-  const act=st.tool==='hand'?(f.link?'Click: unplug':'E: open device'):st.tool==='tester'?'Click: test port':st.pending?(st.pending===h.port?'Click: remove cable':'Click: plug other end'):(f.link?'Port in use':'Click: plug cable');
+  const act=st.tool==='hand'?(f.link?'Click: unplug':'E: open device'):st.tool==='tester'?'Click: test port':st.tool==='console'?(isNetDev(d)?'Click: connect console':'No console port'):st.pending?(st.pending===h.port?'Click: remove cable':'Click: plug other end'):(f.link?'Port in use':'Click: plug cable');
   return `<div class="hv-t"><i class="dot ${f.link?(up?'g':'a'):'o'}"></i>${esc(d.name)} <b>${esc(f.name)}</b></div><div class="hv-s">${esc(bits.join(' · '))}</div><div class="hv-k">${act}</div>`}
  const ip=NL.l3ifs(d).filter(f=>f.ip).map(f=>N(f.ip)).slice(0,2).join(', ');
- return `<div class="hv-t">${esc(d.name)}</div><div class="hv-s">${esc(d.model)}${ip?' · '+esc(ip):''}</div><div class="hv-k">E or click: open</div>`}
+ return `<div class="hv-t">${esc(d.name)}</div><div class="hv-s">${esc(d.model)}${ip?' · '+esc(ip):''}</div><div class="hv-k">${st.tool==='console'?(isNetDev(d)?'Click: connect console':'No console port'):isNetDev(d)&&!d.con?'E: ports · console cable (5) for the CLI':'E or click: open'}</div>`}
 let lastHover='';
 function hud(){const h=st.hover;const html=hoverText(h);if(html!==lastHover){$('#hover').innerHTML=html;$('#hover').hidden=!html;lastHover=html}
- $('#xh').className=h?(h.port?'port':'dev'):'';const p=st.pending;$('#carry').hidden=!p;if(p)$('#carry').innerHTML=`<span class="cbl ${st.tool}"></span>Carrying ${st.tool==='fiber'?'fiber':'Cat6'} from <b>${esc(p.ifc.dev.name)} ${esc(p.ifc.name)}</b> · right-click or Q to drop`}
+ $('#xh').className=h?(h.port?'port':'dev'):'';const p=st.pending;$('#carry').hidden=!p;if(p)$('#carry').innerHTML=`<span class="cbl ${st.tool}"></span>Carrying ${st.tool==='fiber'?'fiber':st.tool==='xo'?'Cat6 crossover':'Cat6 straight'} from <b>${esc(p.ifc.dev.name)} ${esc(p.ifc.name)}</b> · right-click or Q to drop`}
 
 /* ---------- device panel ---------- */
 const TYPE_ICON={router:'router',l3switch:'switch',switch:'switch',firewall:'fw',ap:'ap',pc:'pc',laptop:'laptop',server:'server',printer:'printer',isp:'isp'};
@@ -136,20 +159,22 @@ const CHIPS={router:['enable','configure terminal','show ip interface brief','sh
  l3switch:['enable','configure terminal','show ip interface brief','show vlan brief','show ip route','show interfaces trunk','show access-lists','?'],
  switch:['enable','configure terminal','show vlan brief','show interfaces status','show interfaces trunk','show mac address-table','show cdp neighbors','?'],
  host:['ipconfig','ipconfig /renew','ping 10.0.10.1','ping 8.8.8.8','tracert 8.8.8.8','nslookup intranet.moosa.local','arp -a','help']};
-function termTab(d,B){const s=CLI.sess(d);if(!d.term||!d.term.length){d.term=s.mode==='host'?['Microsoft Windows [Version 10.0.22631]','(c) Microsoft Corporation. All rights reserved.','','Type help for a list of commands.','']:[`${d.name} con0 is now available`,'','Press RETURN to get started.','',`Type ? at any point to list the commands you can use.`,'']}
- const chips=CHIPS[s.mode==='host'?'host':d.type]||[];
- B.innerHTML=`<div class="term"><pre id="tscroll"></pre><div class="tline"><span id="tprompt"></span><input id="tin" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Command"></div></div>
+function termTab(d,B){if(isNetDev(d)&&!d.con){B.innerHTML=`<div class="nocon"><svg class="ico"><use href="#i-console"/></svg><h3>No console session</h3><p>${esc(d.name)} has no screen or keyboard. Take the <b>console cable (5)</b> from your bag and click ${esc(d.name)}: a terminal opens on your laptop.</p><p class="mut">Already set up SSH? Log in from a PC instead: <code>ssh -l admin ${esc(NL.l3ifs(d).filter(f=>f.ip).map(f=>N(f.ip))[0]||'its-ip')}</code></p></div>`;return}
+ const s=CLI.sess(d);if(!d.term||!d.term.length){d.term=s.mode==='host'?['Microsoft Windows [Version 10.0.22631]','(c) Microsoft Corporation. All rights reserved.','','Type help for a list of commands.','']:[`${d.name} con0 is now available`,'','Press RETURN to get started.','',`Type ? at any point to list the commands you can use.`,'']}
+ const A=CLI.act(d),chips=CHIPS[A.s.mode==='host'?'host':A.d.type]||[];
+ B.innerHTML=`<div class="term">${isNetDev(d)?`<div class="putty">PuTTY · Serial COM3 · 9600 baud · ${esc(d.name)}</div>`:''}<pre id="tscroll"></pre><div class="tline"><span id="tprompt"></span><input id="tin" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Command"></div></div>
  <div class="chips">${chips.map(c=>`<button data-c="${esc(c)}">${esc(c)}</button>`).join('')}<button class="ai" id="tExplain">Ask the mentor about this</button></div>`;
  paintTerm(d);const inp=$('#tin');let hi=s.hist.length;setTimeout(()=>inp.focus(),30);
  $('.term').addEventListener('mouseup',()=>{if(!getSelection().toString())inp.focus()});
  $$('.chips button[data-c]').forEach(b=>b.onclick=()=>{if(b.dataset.c==='?'){exec('?');return}inp.value=b.dataset.c;inp.focus()});
  $('#tExplain').onclick=()=>{toggleAi(true);askAi(`Explain the last output on ${d.name} and tell me what to do next.`)};
- async function exec(line){if(s.busy)return;termOut(d,CLI.prompt(d)+line);s.busy=true;paintTerm(d);try{await CLI.run(d,line,(t,m)=>termOut(d,t,m))}catch(e){termOut(d,'% Error: '+e.message)}s.busy=false;paintTerm(d);renderTicket();checkSoon();if(st.panel===d)$('#pbody .chip')}
- inp.addEventListener('keydown',e=>{if(e.key==='Enter'){const v=inp.value;inp.value='';hi=s.hist.length+1;if(!v.trim()){termOut(d,CLI.prompt(d));return}exec(v)}
+ async function exec(line){if(s.busy)return;termOut(d,CLI.prompt(d)+(CLI.secret(d)?'':line));s.busy=true;paintTerm(d);try{await CLI.run(d,line,(t,m)=>termOut(d,t,m))}catch(e){termOut(d,'% Error: '+e.message)}s.busy=false;paintTerm(d);inp.type=CLI.secret(d)?'password':'text';renderTicket();checkSoon();if(st.panel===d)$('#pbody .chip')}
+ inp.type=CLI.secret(d)?'password':'text';
+ inp.addEventListener('keydown',e=>{if(e.key==='Enter'){const v=inp.value;inp.value='';hi=s.hist.length+1;if(!v.trim()&&!CLI.secret(d)&&!(CLI.act(d).s.await)){termOut(d,CLI.prompt(d));return}exec(v)}
   else if(e.key==='ArrowUp'){if(s.hist.length){hi=Math.max(0,Math.min(hi,s.hist.length)-1);inp.value=s.hist[hi]||''}e.preventDefault()}
   else if(e.key==='ArrowDown'){hi=Math.min(s.hist.length,hi+1);inp.value=s.hist[hi]||'';e.preventDefault()}
   else if(e.key==='Tab'){inp.value=CLI.complete(d,inp.value);e.preventDefault()}
-  else if(e.key==='?'&&s.mode!=='host'){e.preventDefault();termOut(d,CLI.prompt(d)+inp.value+'?');CLI.run(d,inp.value+(inp.value&&!inp.value.endsWith(' ')?'?':' ?'),t=>termOut(d,t),true)}
+  else if(e.key==='?'&&CLI.act(d).s.mode!=='host'&&!CLI.act(d).s.await){e.preventDefault();termOut(d,CLI.prompt(d)+inp.value+'?');CLI.run(d,inp.value+(inp.value&&!inp.value.endsWith(' ')?'?':' ?'),t=>termOut(d,t),true)}
   else if(e.key==='Escape'){closePanel()}
   else if(e.key==='z'&&e.ctrlKey){if(s.mode!=='host'&&s.mode!=='user'&&s.mode!=='priv'){s.mode='priv';termOut(d,'^Z');paintTerm(d)}}})}
 /* ports */
@@ -233,7 +258,7 @@ function drawMapStatic(){const pos=id=>MAPPOS[id]||[50,50];let s=`<defs><filter 
  for(const d of S.devs){const p=pos(d.id);const ips=NL.l3ifs(d).filter(f=>f.ip&&!f.isSvi).map(f=>N(f.ip));const svis=[...d.svis.values()].filter(f=>f.ip&&d.type==='l3switch').map(f=>'V'+f.vlan+' .'+(f.ip&255));
   const up=d.ifs.some(f=>NL.linkUp(f));s+=`<g class="node ${up?'':'off'}" data-id="${esc(d.id)}" transform="translate(${p[0]},${p[1]})"><rect x="-56" y="-19" width="112" height="38" rx="9"/><use href="#i-${TYPE_ICON[d.type]}" x="-50" y="-12" width="24" height="24"/><text class="nn" x="-22" y="-2">${esc(d.name)}</text><text class="ni" x="-22" y="12">${esc((ips[0]||svis.join(' ')||(d.type.includes('switch')?'L2':'')).slice(0,18))}</text></g>`}
  s+='<g id="mpk"></g>';$('#msvg').innerHTML=s;$$('#msvg .node').forEach(g=>g.onclick=()=>{const d=NL.dev(g.dataset.id);toggleMap(false);openPanel(d)})}
-const PCOL={arp:'#ffbf26',icmp:'#34d4ff',dhcp:'#c07bff',dns:'#5b8cff',http:'#40e070',ip:'#ddd',eth:'#ccc'};
+const PCOL={arp:'#ffbf26',icmp:'#34d4ff',dhcp:'#c07bff',dns:'#5b8cff',http:'#40e070',ssh:'#ff7ad9',ip:'#ddd',eth:'#ccc'};
 function drawMapPackets(){const g=$('#mpk');if(!g)return;const pos=id=>MAPPOS[id]||[50,50];let s='';for(const v of S.vis){const k=(S.now-v.t0)/(v.t1-v.t0);if(k<0||k>1)continue;const L=v.link;const a=pos(L.a.dev.id),b=pos(L.b.dev.id);const t=v.from===0?k:1-k;
   const x=a[0]+(b[0]-a[0])*t,y=a[1]+(b[1]-a[1])*t;s+=`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="9" fill="${PCOL[v.p]}" opacity=".35" filter="url(#gl)"/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5" fill="${PCOL[v.p]}"/>`}g.innerHTML=s}
 
@@ -304,13 +329,13 @@ $$('#aiq button').forEach(b=>b.onclick=()=>askAi(b.textContent));
 
 /* ---------- missions ---------- */
 function renderTicket(){const m=st.mission;if(!m){$('#ticket').hidden=true;return}$('#ticket').hidden=false;const g=m.goals.map(([t,f])=>({t,ok:!!safe(f)}));const n=g.filter(x=>x.ok).length;
- $('#ticket').innerHTML=`<div class="tk-h"><span class="tk-l">${esc(m.lvl)}</span><span class="tk-n">${m.goals.length?n+'/'+m.goals.length:''}</span></div><h3>${esc(m.title)}</h3><p class="tk-s">${esc(m.story)}</p>
- <ol>${g.map((x,i)=>`<li class="${x.ok?'ok':i===g.findIndex(y=>!y.ok)?'cur':''}">${esc(x.t)}</li>`).join('')}</ol><div class="tk-b"><button id="tkHint">Hint (G)</button><button id="tkAi">Ask mentor (H)</button><button id="tkAll">Missions</button></div><p class="tk-hint" id="tkHintT" ${st.hintShown?'':'hidden'}>${esc(m.hints[Math.max(0,st.hintI-1)]||'')}</p>`;
+ $('#ticket').innerHTML=`<div class="tk-h"><span class="tk-l">${esc(m.lvl)}</span><span class="tk-n">${m.goals.length?`<span class="tk-xp" title="XP for closing this ticket">${prog[m.id]?'Solved':rewardOf(m)+' XP'}</span>`+n+'/'+m.goals.length:''}</span></div><h3>${esc(m.title)}</h3><p class="tk-s">${esc(m.story)}</p>
+ <ol>${g.map((x,i)=>`<li class="${x.ok?'ok':i===g.findIndex(y=>!y.ok)?'cur':''}">${esc(x.t)}</li>`).join('')}</ol><div class="tk-b"><button id="tkHint" ${st.hintI>=m.hints.length?'disabled':''}>${st.hintI>=m.hints.length?'All hints shown':`Hint ${st.hintI+1} of ${m.hints.length}${m.goals.length&&!prog[m.id]?` · −${hintCost(st.hintI)} XP`:''} (G)`}</button><button id="tkAi">Ask mentor (H)</button><button id="tkAll">Missions</button></div><div class="tk-hint" id="tkHintT" ${st.hintI?'':'hidden'}>${m.hints.slice(0,st.hintI).map((h,i)=>`<p><b>Hint ${i+1}</b>${esc(h)}</p>`).join('')}</div>`;
  $('#tkHint').onclick=showHint;$('#tkAi').onclick=()=>toggleAi(true);$('#tkAll').onclick=openMissions;$('#ticket').classList.toggle('min',!!st.tkMin);
- if(m.goals.length&&n===m.goals.length&&!st.done){st.done=true;prog[m.id]=true;store.set('progress',prog);sfx('done');$('#win').hidden=false;
-  const next=SC.MISSIONS[SC.MISSIONS.indexOf(m)+1];$('#win').innerHTML=`<div class="wcard"><div class="badge">✓</div><h2>Ticket closed</h2><p>${esc(m.title)}: every check passed.</p><div class="row">${next?`<button class="pri" id="wNext">Next: ${esc(next.title)}</button>`:''}<button id="wStay">Keep exploring</button></div></div>`;
+ if(m.goals.length&&n===m.goals.length&&!st.done){st.done=true;const first=!XP.paid[m.id],gain=first?rewardOf(m):0,r0=rankOf(XP.total).name;if(first){XP.total+=gain;XP.paid[m.id]=gain;store.set('xp',XP);xpBadge()}const r1=rankOf(XP.total).name;prog[m.id]=true;store.set('progress',prog);sfx('done');$('#win').hidden=false;
+  const next=SC.MISSIONS[SC.MISSIONS.indexOf(m)+1];$('#win').innerHTML=`<div class="wcard"><div class="badge">✓</div><h2>Ticket closed</h2><p>${esc(m.title)}: every check passed.</p><div class="wxp">${first?`<b>+${gain} XP</b>${spentOn(m.id)?`<span>${BASE_XP} minus ${spentOn(m.id)} for hints</span>`:'<span>No hints used</span>'}`:'<span>Already solved: no new XP</span>'}${r1!==r0?`<em>Promoted: ${esc(r1)}</em>`:''}</div><div class="row">${next?`<button class="pri" id="wNext">Next: ${esc(next.title)}</button>`:''}<button id="wStay">Keep exploring</button></div></div>`;
   if(document.pointerLockElement)document.exitPointerLock();const nb=$('#wNext');if(nb)nb.onclick=()=>{$('#win').hidden=true;loadMission(next.id)};$('#wStay').onclick=()=>{$('#win').hidden=true}}}
-function showHint(){const m=st.mission;if(!m||!m.hints.length)return;st.hintI=Math.min(m.hints.length,st.hintI+1);st.hintShown=true;renderTicket()}
+function showHint(){const m=st.mission;if(!m||!m.hints.length||st.hintI>=m.hints.length)return;st.hintI++;XP.hints[m.id]=Math.max(XP.hints[m.id]||0,st.hintI);store.set('xp',XP);st.hintShown=true;st.tkMin=false;renderTicket()}
 function openMissions(){if(document.pointerLockElement)document.exitPointerLock();const el=$('#missions');el.hidden=false;
  el.innerHTML=`<div class="mwrap"><header><h2>Help-desk tickets</h2><button class="x" id="mclose" aria-label="Close">✕</button></header><div class="mgrid">${SC.MISSIONS.map((m,i)=>`<button class="mcard ${prog[m.id]?'done':''} ${st.mission===m?'cur':''}" data-id="${m.id}"><span class="mn">${m.id==='sandbox'?'∞':i+1}</span><span class="ml">${esc(m.lvl)}</span><b>${esc(m.title)}</b><span class="ms">${esc(m.story.slice(0,110))}${m.story.length>110?'…':''}</span>${prog[m.id]?'<span class="mdone">Solved</span>':''}</button>`).join('')}</div></div>`;
  $('#mclose').onclick=()=>el.hidden=true;$$('.mcard').forEach(b=>b.onclick=()=>{el.hidden=true;start(b.dataset.id)})}
@@ -340,7 +365,7 @@ function drawOps(){const s=WORLD.SCREENS().ops;if(!s)return;const w=s.r.w,h=s.r.
  GFX.atlasPatch(s.r,scv)}
 let boardDrawn=false;function drawBoard(){const s=WORLD.SCREENS().board;if(!s)return;const w=s.r.w,h=s.r.h;scv.width=w;scv.height=h;const g=sg;g.fillStyle='#f4f4f1';g.fillRect(0,0,w,h);
  const P=id=>{const p=MAPPOS[id]||[0,0];return[40+p[0]*.94,10+p[1]*.8]};g.lineCap='round';
- for(const L of S.links){const a=P(L.a.dev.id),b=P(L.b.dev.id);g.strokeStyle=L.kind==='fiber'?'#d9771a':L.kind==='wifi'?'#2a8ccf':'#1c4fa0';g.lineWidth=3;g.setLineDash(L.kind==='wifi'?[8,8]:[]);g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(b[0]+(Math.random()-.5)*2,b[1]);g.stroke()}g.setLineDash([]);
+ for(const L of S.links){const a=P(L.a.dev.id),b=P(L.b.dev.id);g.strokeStyle=L.kind==='fiber'?'#d9771a':L.kind==='wifi'?'#2a8ccf':L.kind==='xo'?'#c2405e':'#1c4fa0';g.lineWidth=3;g.setLineDash(L.kind==='wifi'?[8,8]:[]);g.beginPath();g.moveTo(a[0],a[1]);g.lineTo(b[0]+(Math.random()-.5)*2,b[1]);g.stroke()}g.setLineDash([]);
  for(const d of S.devs){const p=P(d.id);g.strokeStyle='#222';g.lineWidth=2.5;g.strokeRect(p[0]-44,p[1]-13,88,26);g.fillStyle='#222';g.font='600 15px "Marker Felt","Comic Sans MS",system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText(d.name,p[0],p[1]+1)}
  g.textAlign='left';g.fillStyle='#c0392b';g.font='700 26px "Marker Felt","Comic Sans MS",system-ui';g.fillText('Office network',30,h-24);g.fillStyle='#555';g.font='16px "Marker Felt","Comic Sans MS",system-ui';g.fillText('VLAN 10 staff · 20 guest · 99 servers',260,h-24);GFX.atlasPatch(s.r,scv)}
 
@@ -349,14 +374,14 @@ function start(id){$('#start').hidden=true;st.started=true;$('#app').classList.a
 function buildStart(){const last=store.get('last',null);const solved=SC.MISSIONS.filter(m=>prog[m.id]).length;
  $('#startList').innerHTML=SC.MISSIONS.map((m,i)=>`<button class="sm-card ${prog[m.id]?'done':''}" data-id="${m.id}"><span class="mn">${m.id==='sandbox'?'∞':i+1}</span><span class="txt"><b>${esc(m.title)}</b><span>${esc(m.lvl)}</span></span>${prog[m.id]?'<span class="ck">✓</span>':''}</button>`).join('');
  $$('#startList .sm-card').forEach(b=>b.onclick=()=>{audio();start(b.dataset.id)});
- const first=SC.MISSIONS.find(m=>!prog[m.id])||SC.MISSIONS[0];$('#playBtn').textContent=solved?`Continue: ${first.title}`:`Start your first shift`;$('#playBtn').onclick=()=>{audio();start(first.id)};$('#progTxt').textContent=`${solved} of ${SC.MISSIONS.length-1} tickets solved`}
+ const first=SC.MISSIONS.find(m=>!prog[m.id])||SC.MISSIONS[0];$('#playBtn').textContent=solved?`Continue: ${first.title}`:`Start your first shift`;$('#playBtn').onclick=()=>{audio();start(first.id)};$('#progTxt').textContent=`${solved} of ${SC.MISSIONS.length-1} tickets solved · ${XP.total} XP · ${rankOf(XP.total).name}`;xpBadge()}
 function openSettings(){if(document.pointerLockElement)document.exitPointerLock();const el=$('#settings');el.hidden=false;
  el.innerHTML=`<div class="mwrap sm"><header><h2>Settings</h2><button class="x" id="sclose" aria-label="Close">✕</button></header><div class="form">
  <label>Graphics<select id="s_q"><option value="high">High (shadows, bloom, MSAA)</option><option value="medium">Medium</option><option value="low">Low (fast on older laptops)</option></select></label>
  <label>Packet speed<select id="s_sp"><option value="slow">Slow motion</option><option value="normal">Normal</option><option value="fast">Fast</option></select></label>
  <label>Mouse sensitivity<input type="range" id="s_se" min=".3" max="2.5" step=".1" value="${CFG.sens}"></label><label class="tl"><span class="tog"><input type="checkbox" id="s_in" ${CFG.invert?'checked':''}><span></span></span>Invert mouse Y</label>
  <label class="tl"><span class="tog"><input type="checkbox" id="s_so" ${CFG.sound?'checked':''}><span></span></span>Sound</label><label class="tl"><span class="tog"><input type="checkbox" id="s_gd" ${CFG.guide?'checked':''}><span></span></span>Guide arrow to the next step</label></div>
- <p class="note">Controls: WASD walk · Shift run · mouse look · click use tool · E open device · 1 hand · 2 Cat6 · 3 fiber · 4 tester · Q drop cable · Z undo unplug · M map · P packets · H mentor · G hint · Esc close</p></div>`;
+ <p class="note">Controls: WASD walk · Shift run · mouse look · click use tool · E open device · 1 hand · 2 straight Cat6 · 3 crossover · 4 fiber · 5 console · 6 tester · B bag · Q drop cable · Z undo unplug · M map · P packets · H mentor · G hint · Esc close</p></div>`;
  $('#s_q').value=CFG.quality;$('#s_sp').value=CFG.speed;$('#sclose').onclick=()=>el.hidden=true;
  const sv=()=>{CFG.quality=$('#s_q').value;CFG.speed=$('#s_sp').value;CFG.sens=+$('#s_se').value;CFG.invert=$('#s_in').checked;CFG.sound=$('#s_so').checked;CFG.guide=$('#s_gd').checked;store.set('cfg',CFG);GFX.quality(qualityOf(CFG.quality));S.hop=SPEEDS[CFG.speed];if(!CFG.sound&&humG)humG.gain.value=0;$$('#spd button').forEach(x=>x.classList.toggle('on',x.dataset.s===CFG.speed))};
  $$('#settings select,#settings input').forEach(i=>i.onchange=sv)}
@@ -375,8 +400,8 @@ function guide(){const g=guideTarget(),G=$('#guide'),P=$('#gpin');
  if(pin!==inRoom(c[0],c[2])){const a=pin?'i':'o',b=pin?'o':'i';const D=DOORS.map(d=>({d,k:Math.hypot(p[0]-d[a][0],p[2]-d[a][1])+Math.hypot(c[0]-d[b][0],c[2]-d[b][1])})).sort((x,y)=>x.k-y.k)[0].d;
   w=Math.hypot(p[0]-D[a][0],p[2]-D[a][1])<1.1?D[b]:D[a];door=true}
  const dx=w[0]-p[0],dz=w[1]-p[2],ang=Math.atan2(dx*Math.cos(st.yaw)+dz*Math.sin(st.yaw),dx*Math.sin(st.yaw)-dz*Math.cos(st.yaw));
- const dist=Math.hypot(c[0]-p[0],c[2]-p[2]),here=st.hover&&st.hover.dev===g.R.dev,cable=st.tool==='cu'||st.tool==='fiber';
- const sub=here?(cable?'Click a port to plug in':'Press E to open it'):door?'Go through the glass door':dist<2.2?'Look at it':Math.round(dist)+' m';
+ const dist=Math.hypot(c[0]-p[0],c[2]-p[2]),here=st.hover&&st.hover.dev===g.R.dev,cable=isCable(st.tool);
+ const sub=here?(cable?'Click a port to plug in':isNetDev(g.R.dev)&&!g.R.dev.con?'Console cable (5), then click it':'Press E to open it'):door?'Go through the glass door':dist<2.2?'Look at it':Math.round(dist)+' m';
  const key=g.i+'|'+g.name+'|'+sub;if(key!==gKey){gKey=key;$('#gStep').textContent=`Step ${g.i+1} of ${g.n}`;$('#gName').textContent=g.name;$('#gSub').textContent=sub}
  G.hidden=false;G.classList.toggle('on',Math.abs(ang)<.3||here);G.querySelector('svg').style.transform=`rotate(${ang}rad)`;
  const b=g.R.box,ceil=b[1][1]>2.6,y=(ceil?b[0][1]-.28:b[1][1]+.32)+Math.sin(st.t*3.2)*.05;const s=GFX.project(cam,[c[0],y,c[2]]);
@@ -403,5 +428,5 @@ function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;st.t+=dt;
  requestAnimationFrame(loop)}
 requestAnimationFrame(loop);
 window.addEventListener('resize',()=>GFX.resize());
-globalThis.NETLAB={st,NL,SC,WORLD,GFX,loadMission,openPanel,diagnose,start};
+globalThis.NETLAB={st,NL,SC,WORLD,GFX,loadMission,openPanel,diagnose,start,consoleTo,setTool,toggleBag,showHint,XP};
 })();

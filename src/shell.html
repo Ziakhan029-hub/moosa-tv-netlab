@@ -9,6 +9,9 @@
  <symbol id="i-cu" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" d="M7 3h10v9H7zM9 12v3h6v-3M12 15v6"/><path stroke="currentColor" stroke-width="1.4" d="M9.5 5.5v3M12 5.5v3M14.5 5.5v3"/></symbol>
  <symbol id="i-fiber" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" d="M6 3h5v8H6zM13 3h5v8h-5zM8.5 11v4M15.5 11v4M8.5 15c0 4 7 4 7 0M12 18v3"/></symbol>
  <symbol id="i-tester" viewBox="0 0 24 24"><rect x="6" y="2.5" width="12" height="19" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.7"/><rect x="8.5" y="5" width="7" height="5" rx="1" fill="currentColor" opacity=".35"/><circle cx="9.5" cy="14" r="1.2" fill="currentColor"/><circle cx="14.5" cy="14" r="1.2" fill="currentColor"/><path d="M9 18h6" stroke="currentColor" stroke-width="1.7"/></symbol>
+ <symbol id="i-xo" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" d="M7 3h10v7H7zM9 10v2h6v-2"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M9 15l6 6M15 15l-6 6"/></symbol>
+ <symbol id="i-console" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" d="M3 4h18v11H3zM8 19h8M12 15v4"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M7 8l2.5 2L7 12M11.5 12H15"/></symbol>
+ <symbol id="i-bag" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" d="M4 8h16l-1.2 12H5.2zM8.5 8V6a3.5 3.5 0 0 1 7 0v2M9 13h6"/></symbol>
  <symbol id="i-router" viewBox="0 0 24 24"><ellipse cx="12" cy="9" rx="9" ry="3.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path fill="none" stroke="currentColor" stroke-width="1.6" d="M3 9v6c0 1.9 4 3.5 9 3.5s9-1.6 9-3.5V9"/><path fill="none" stroke="currentColor" stroke-width="1.4" d="M8 8.2l2 1.4M16 8.2l-2 1.4M10.5 7.2h3"/></symbol>
  <symbol id="i-switch" viewBox="0 0 24 24"><rect x="2.5" y="7" width="19" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path stroke="currentColor" stroke-width="1.4" d="M6 10.5h2M10 10.5h2M14 10.5h2M6 13.5h2M10 13.5h2M14 13.5h2"/><circle cx="19" cy="12" r="1" fill="currentColor"/></symbol>
  <symbol id="i-fw" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.6" d="M3 5h18v14H3zM3 9.7h18M3 14.3h18M9 5v4.7M15 9.7v4.6M9 14.3V19"/></symbol>
@@ -29,7 +32,7 @@
   <div id="guide" hidden><div class="gc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l7.5 17-7.5-4.2-7.5 4.2z"/></svg></div><div class="gt"><span id="gStep"></span><b id="gName"></b><span id="gSub"></span></div></div>
   <section id="ticket" hidden></section>
   <button id="tkMin" class="tkmin" aria-label="Collapse ticket">▾</button>
-  <nav id="topbar"><button id="bMis">Tickets</button><button id="bMap">Map <kbd>M</kbd></button><button id="bCap">Packets <kbd>P</kbd></button><button id="bAi" class="ai">Mentor <kbd>H</kbd></button><button id="bSet" aria-label="Settings">⚙</button></nav>
+  <nav id="topbar"><div id="xpb" class="xpb" title="Experience and rank"></div><button id="bMis">Tickets</button><button id="bMap">Map <kbd>M</kbd></button><button id="bCap">Packets <kbd>P</kbd></button><button id="bAi" class="ai">Mentor <kbd>H</kbd></button><button id="bSet" aria-label="Settings">⚙</button></nav>
   <div id="carry" hidden></div>
   <div id="hotbar"></div>
   <div id="tester" hidden></div>
@@ -47,6 +50,7 @@
   <div id="aiq"><button>Why does my ping fail?</button><button>What should I do next?</button><button>Explain VLANs simply</button></div>
   <form id="aif"><input id="aiin" placeholder="Ask in English or Urdu…" autocomplete="off" aria-label="Question"><button class="pri">Ask</button></form></aside>
  <section id="missions" class="ov2" hidden></section>
+ <section id="bag" class="ov2" hidden></section>
  <section id="settings" class="ov2" hidden></section>
  <section id="win" class="ov2" hidden></section>
  <section id="start">

@@ -34,12 +34,14 @@ const isHostT=t=>t==='pc'||t==='laptop'||t==='server'||t==='printer';
 
 function mkIf(dev,name,kind){const f={dev,name,kind,mac:mkMac(),ip:0,mask:0,admin:true,link:null,desc:'',tx:0,rx:0,
  sw:isSwitchT(dev.type)&&kind!=='wifi'?{mode:'access',vlan:1,allowed:null,native:1}:null,
- helper:0,nat:null,aclIn:null,aclOut:null,dhcpc:false};
+ helper:0,nat:null,aclIn:null,aclOut:null,dhcpc:false,err:false,
+ ps:isSwitchT(dev.type)&&dev.type!=='ap'&&kind!=='wifi'?{on:false,max:1,sticky:false,viol:'shutdown',macs:[],count:0,last:''}:null};
  if(dev.type==='router'||dev.type==='switch'||dev.type==='l3switch')f.admin=dev.type!=='router';
  return f}
 function mkDev(type,name,o={}){const M=MODELS[type];const d={id:o.id||name,type,name,model:M.model,ifs:[],arp:new Map(),mact:new Map(),routes:[],vlans:new Map([[1,'default']]),svis:new Map(),
  pools:[],excl:[],acls:{},nat:{over:false,list:null,ifc:null,table:new Map(),port:20000},ipRouting:type==='router'||type==='l3switch'||type==='isp',
- gw:0,dns:0,dhcp:false,pending:[],svc:{},fw:null,wifi:null,saved:true,pos:o.pos||null,label:o.label||'',sess:null};
+ gw:0,dns:0,dhcp:false,pending:[],svc:{},fw:null,wifi:null,saved:true,pos:o.pos||null,label:o.label||'',sess:null,
+ domain:'',rsa:false,users:{},enSecret:'',vty:{login:null,transport:'all',pass:''}};
  for(const[n,k]of M.ifs())d.ifs.push(mkIf(d,n,k));
  if(type==='firewall')d.fw={on:true,def:'allow',rules:[]};
  if(type==='ap')d.wifi={ssid:'',pass:'',on:true,clients:[]};
@@ -58,7 +60,7 @@ function normIf(s){s=String(s).trim().toLowerCase().replace(/\s+/g,'');
 function svi(d,v,create){let s=d.svis.get(v);if(!s&&create){s={dev:d,name:'Vlan'+v,kind:'svi',isSvi:true,vlan:v,mac:mkMac(),ip:0,mask:0,admin:d.type!=='l3switch'?true:true,link:null,tx:0,rx:0,helper:0,nat:null,aclIn:null,aclOut:null,desc:''};d.svis.set(v,s)}return s}
 const l3ifs=d=>{const a=[];for(const f of d.ifs)if(!f.sw&&f.kind!=='wifi'||f.kind==='wifi'&&!isSwitchT(d.type))a.push(f);for(const s of d.svis.values())a.push(s);return a};
 function ifUp(f){if(!f.admin)return false;if(f.isSvi){const d=f.dev;if(!d.vlans.has(f.vlan))return false;return d.ifs.some(p=>p.sw&&linkUp(p)&&carries(p,f.vlan))}return linkUp(f)}
-function linkUp(f){if(!f.link||!f.admin)return false;const o=peer(f);return !!o&&o.admin}
+function linkUp(f){if(!f.link||!f.admin||f.err||f.link.bad)return false;const o=peer(f);return !!o&&o.admin&&!o.err}
 const peer=f=>f.link?(f.link.a===f?f.link.b:f.link.a):null;
 const carries=(p,v)=>p.sw.mode==='access'?p.sw.vlan===v:(!p.sw.allowed||p.sw.allowed.includes(v));
 
@@ -67,12 +69,22 @@ function connect(a,b,kind){
  if(!a||!b)return 'Pick two ports.';
  if(a===b||a.dev===b.dev)return 'Both ends are on the same device.';
  if(a.link||b.link)return (a.link?a:b).dev.name+' '+(a.link?a:b).name+' is already in use.';
- if(kind!=='wifi'){if(a.kind!==kind||b.kind!==kind){const bad=a.kind!==kind?a:b;return kind==='fiber'?`A fiber cable needs an SFP port. ${bad.dev.name} ${bad.name} is an RJ45 copper port.`:`A Cat6 cable needs an RJ45 port. ${bad.dev.name} ${bad.name} is an SFP fiber port.`}}
- const L={a,b,kind,id:'L'+(S.seq++)};a.link=L;b.link=L;S.links.push(L);
- log(a.dev,a,'link',`Link up: ${a.dev.name} ${a.name} ⇄ ${b.dev.name} ${b.name}`);
+ const pk=kind==='xo'?'cu':kind;
+ if(kind!=='wifi'){if(a.kind!==pk||b.kind!==pk){const bad=a.kind!==pk?a:b;return kind==='fiber'?`A fiber cable needs an SFP port. ${bad.dev.name} ${bad.name} is an RJ45 copper port.`:`A Cat6 cable needs an RJ45 port. ${bad.dev.name} ${bad.name} is an SFP fiber port.`}}
+ const L={a,b,kind,id:'L'+(S.seq++)};L.bad=cableBad(a,b,kind);a.link=L;b.link=L;S.links.push(L);
+ if(L.bad)log(a.dev,a,'drop',`No link: ${a.dev.name} ${a.name} ⇄ ${b.dev.name} ${b.name}. ${L.bad}`,null,true);
+ else log(a.dev,a,'link',`Link up: ${a.dev.name} ${a.name} ⇄ ${b.dev.name} ${b.name}`);
  onLinkChange(a);onLinkChange(b);emit('links');return null}
+/* Copper wiring: a straight-through cable joins unlike devices (PC to switch), a crossover joins like devices (switch to switch, PC to PC, PC to router).
+   Gigabit ports have auto-MDIX and accept either cable; Fast Ethernet ports and host NICs here do not. */
+const mdix=f=>f.dev.type==='switch'||f.dev.type==='l3switch';
+const autoMdix=f=>/^Gi/i.test(f.name)||f.dev.type==='firewall'||f.dev.type==='isp';
+function cableBad(a,b,kind){if(kind!=='cu'&&kind!=='xo')return '';if(autoMdix(a)||autoMdix(b))return '';
+ const like=mdix(a)===mdix(b);if(kind==='cu'&&like)return `Both ends are ${mdix(a)?'switches':'end devices'} and neither port has auto-MDIX: use a crossover cable.`;
+ if(kind==='xo'&&!like)return 'A crossover cable swaps the transmit and receive pairs, so a PC-to-switch link stays dark: use a straight-through cable.';return ''}
+const wiringNote=f=>f.link&&f.link.bad||'';
 function disconnect(f){const L=f&&f.link;if(!L)return;L.a.link=null;L.b.link=null;S.links=S.links.filter(x=>x!==L);
- for(const x of[L.a,L.b]){flushMac(x);log(x.dev,x,'link',`Link down: ${x.dev.name} ${x.name}`);
+ for(const x of[L.a,L.b]){flushMac(x);if(x.ps)x.ps.macs=x.ps.macs.filter(m=>m.sticky||m.static);log(x.dev,x,'link',`Link down: ${x.dev.name} ${x.name}`);
   if(x.kind==='wifi'&&x.dev.type==='ap'){x.dev.ifs=x.dev.ifs.filter(i=>i!==x)}}
  emit('links')}
 function flushMac(f){const d=f.dev;for(const[k,v]of d.mact)if(v.ifc===f)d.mact.delete(k)}
@@ -93,9 +105,10 @@ function summary(fr){if(fr.arp)return fr.arp.op==='req'?`ARP who has ${n2ip(fr.a
  if(p.dhcp)return `DHCP ${p.dhcp.op.toUpperCase()} ${p.dhcp.yiaddr?n2ip(p.dhcp.yiaddr):''}`.trim();
  if(p.dns)return p.dns.qr?`DNS answer ${p.dns.q} = ${p.dns.a?n2ip(p.dns.a):'not found'}`:`DNS query ${p.dns.q} → ${t}`;
  if(p.http)return p.http.status?`HTTP ${p.http.status} ${s} → ${t}`:`HTTP GET http://${p.http.host}${p.http.path||'/'} → ${t}`;
+ if(p.vty)return p.vty.ans?`${p.vty.kind.toUpperCase()} ${p.vty.ok?'accept':'refused'} ${s} → ${t}`:`${p.vty.kind.toUpperCase()} connect ${s} → ${t}:${p.dport}`;
  if(p.rst)return `TCP RST ${s} → ${t}`;
  return `IP ${s} → ${t}`}
-function proto(fr){if(fr.arp)return 'arp';const p=fr.ip;if(!p)return 'eth';if(p.icmp)return 'icmp';if(p.dhcp)return 'dhcp';if(p.dns)return 'dns';if(p.http)return 'http';return 'ip'}
+function proto(fr){if(fr.arp)return 'arp';const p=fr.ip;if(!p)return 'eth';if(p.icmp)return 'icmp';if(p.dhcp)return 'dhcp';if(p.dns)return 'dns';if(p.http)return 'http';if(p.vty)return 'ssh';return 'ip'}
 function log(d,f,kind,text,fr,drop){S.log.push({t:S.now,dev:d.name,ifc:f?f.name:'',kind,text,fr:fr?clone(fr):null,drop:!!drop});if(S.log.length>400)S.log.splice(0,S.log.length-400);emit('log')}
 
 /* ---------- transmit ---------- */
@@ -119,11 +132,18 @@ function l2rx(d,f,fr){
  if(sw.mode==='access'){if(fr.vlan!==undefined&&fr.vlan!==sw.vlan){log(d,f,'drop',`Tagged VLAN ${fr.vlan} frame arrived on access port ${f.name}`,fr,true);return}v=sw.vlan}
  else{v=fr.vlan!==undefined?fr.vlan:sw.native;if(sw.allowed&&!sw.allowed.includes(v)){log(d,f,'drop',`VLAN ${v} not allowed on trunk ${f.name}`,fr,true);return}}
  if(!d.vlans.has(v)){if(sw.mode==='access')log(d,f,'drop',`${d.name}: VLAN ${v} does not exist, so port ${f.name} is inactive`,fr,true);return}
+ if(f.ps&&f.ps.on&&sw.mode==='access'&&fr.src!==BC&&!psCheck(d,f,fr))return;
  if(fr.src!==BC)d.mact.set(v+'|'+fr.src,{ifc:f,t:S.now});
  delete fr.vlan;const s=d.svis.get(v);
  if(s&&s.ip&&s.admin&&(fr.dst===s.mac||fr.dst===BC))l3rx(d,s,fr);
  if(s&&fr.dst===s.mac)return;
  l2out(d,v,fr,f)}
+function psCheck(d,f,fr){const P=f.ps;if(P.macs.some(m=>m.mac===fr.src))return true;
+ if(P.macs.length<P.max){P.macs.push({mac:fr.src,sticky:P.sticky});log(d,f,'link',`Port security on ${f.name} learned ${fr.src}${P.sticky?' (sticky)':''}`);emit('cfg',d);return true}
+ P.count++;P.last=fr.src;S.flags['psviol:'+d.name+':'+f.name]=true;
+ if(P.viol==='shutdown'){f.err=true;flushMac(f);log(d,f,'drop',`%PM-4-ERR_DISABLE: psecure-violation error detected on ${f.name}, putting ${f.name} in err-disable state (unknown MAC ${fr.src})`,fr,true);emit('links');emit('psviol',{dev:d,ifc:f})}
+ else if(P.viol==='restrict')log(d,f,'drop',`%PORT_SECURITY-2-PSECURE_VIOLATION: frame from unknown MAC ${fr.src} on ${f.name} dropped`,fr,true);
+ emit('flags');return false}
 function l2out(d,v,fr,inF){
  const e=fr.dst!==BC&&d.mact.get(v+'|'+fr.dst);
  const ports=e?[e.ifc]:d.ifs.filter(p=>p!==inF&&p.link&&(p.sw?carries(p,v):p.kind==='wifi'));
@@ -203,18 +223,18 @@ function forward(d,inF,p,fr){
  if(r.ifc===inF&&!r.via&&false)return;
  if(r.ifc.aclOut&&!aclOk(d,r.ifc.aclOut,p)){log(d,r.ifc,'drop',`ACL ${r.ifc.aclOut} (out on ${r.ifc.name}) denied ${summary({ip:p})}`,fr,true);return}
  if(d.nat.over&&inF.nat==='inside'&&r.ifc.nat==='outside'&&(!d.nat.list||aclOk(d,d.nat.list,p,true))){
-  const port=++d.nat.port;const key=p.icmp?'i'+port:(p.http?'t':'u')+port;
-  d.nat.table.set(key,{ip:p.src,id:p.icmp?p.icmp.id:0,port:p.sport,t:S.now,pub:r.ifc.ip,dst:p.dst,proto:p.icmp?'icmp':p.http?'tcp':'udp'});
+  const port=++d.nat.port;const key=p.icmp?'i'+port:(p.http||p.vty?'t':'u')+port;
+  d.nat.table.set(key,{ip:p.src,id:p.icmp?p.icmp.id:0,port:p.sport,t:S.now,pub:r.ifc.ip,dst:p.dst,proto:p.icmp?'icmp':p.http||p.vty?'tcp':'udp'});
   if(p.icmp)p.icmp.id=port;else p.sport=port;p.src=r.ifc.ip}
  toNh(d,r.ifc,r.via||p.dst,p)}
-function natKey(p){return p.icmp?'i'+p.icmp.id:(p.http?'t':'u')+p.dport}
+function natKey(p){return p.icmp?'i'+p.icmp.id:(p.http||p.vty?'t':'u')+p.dport}
 function icmpErr(d,inF,p,type){if(p.icmp&&p.icmp.type!==8)return;if(!inF.ip)return;
  ipOut(d,{src:inF.ip,dst:p.src,ttl:64,icmp:{type,id:p.icmp?p.icmp.id:0,seq:p.icmp?p.icmp.seq:0,orig:p.dst,code:0},reply:true})}
 
 /* ---------- ACL ---------- */
 function aclOk(d,num,p,natUse){const L=d.acls[num];if(!L||!L.length)return true;
  for(const r of L){if(!wcHit(r.src,p.src))continue;
-  if(r.ext){if(!wcHit(r.dst,p.dst))continue;const pr=p.icmp?'icmp':p.dns||p.dhcp?'udp':p.http?'tcp':'ip';
+  if(r.ext){if(!wcHit(r.dst,p.dst))continue;const pr=p.icmp?'icmp':p.dns||p.dhcp?'udp':p.http||p.vty?'tcp':'ip';
    if(r.proto!=='ip'&&r.proto!==pr)continue;if(r.port&&r.port!==(p.dport||0))continue}
   r.hits=(r.hits||0)+1;return r.action==='permit'}
  return false}
@@ -227,6 +247,11 @@ function local(d,f,p){
   wake('icmp'+c.id+'.'+c.seq,{type:c.type,from:p.src,ttl:p.ttl});return}
  if(p.dns){if(p.dns.qr){wake('dns'+p.dns.id,p.dns);return}
   if(d.svc.dns&&d.svc.dns.on)return dnsServe(d,p);return rst(d,p)}
+ if(p.vty){if(p.vty.ans){wake('vty'+p.vty.id,p.vty);return}
+  const V=d.vty,k=p.vty.kind,tr=V.transport,can=d.type==='switch'||d.type==='router'||d.type==='l3switch';let why='';
+  if(!can)why='refused';else if(tr==='none'||tr!=='all'&&tr!==k)why='refused';else if(k==='ssh'&&!d.rsa)why='nokeys';else if(k==='ssh'&&V.login!=='local')why='nologin';
+  else if(k==='telnet'&&!V.login)why='nopass';else if(V.login==='local'&&!Object.keys(d.users).length)why='nousers';
+  ipOut(d,{src:p.dst,dst:p.src,ttl:64,sport:p.dport,dport:p.sport,vty:{id:p.vty.id,kind:k,ans:1,ok:!why,why,login:V.login},reply:true});return}
  if(p.http){if(p.http.status!==undefined||p.rst){wake('http'+p.http.id,p);return}
   if(d.svc.web&&d.svc.web.on){const w=d.svc.web;ipOut(d,{src:p.dst,dst:p.src,ttl:64,sport:80,dport:p.sport,http:{id:p.http.id,status:200,title:w.title,body:w.body,host:p.http.host},reply:true});return}
   ipOut(d,{src:p.dst,dst:p.src,ttl:64,dport:p.sport,http:{id:p.http.id,status:0,refused:true},reply:true,rst:true});return}}
@@ -311,6 +336,10 @@ async function http(d,url){let host=url.replace(/^https?:\/\//,'').split('/')[0]
  if(!a)return{err:'timeout',ip:r.ip};if(a.http.refused)return{err:'refused',ip:r.ip};
  S.flags['http:'+d.name+':'+host.toLowerCase()]=true;return{ok:true,ip:r.ip,title:a.http.title,body:a.http.body}}
 
+async function vtyOpen(d,ip,kind){const id=S.seq++;const src=srcFor(d,ip);if(!src)return{err:'noroute'};
+ ipOut(d,{src,dst:ip,ttl:64,sport:40000+(id%9000),dport:kind==='ssh'?22:23,vty:{id,kind}});const a=await wait('vty'+id,1+60*S.hop);
+ if(!a)return{err:'timeout'};const t=S.devs.find(x=>l3ifs(x).some(f=>f.ip===ip));return{...a,dev:t}}
+
 /* ---------- Wi-Fi ---------- */
 function wifiJoin(lap,ssid,pass){const w=lap.ifs.find(f=>f.kind==='wifi');if(!w)return 'No Wi-Fi adapter.';
  if(w.link)disconnect(w);lap.wcfg.ssid=ssid;lap.wcfg.pass=pass;
@@ -326,6 +355,6 @@ function scan(){return S.devs.filter(d=>d.type==='ap'&&d.wifi.on&&d.wifi.ssid).m
 function reset(){S.devs=[];S.links=[];S.ev=[];S.vis=[];S.log=[];S.cap=[];S.now=0;S.flags={};S.waiters.clear();emit('reset')}
 
 return{S,BC,ip2n,n2ip,len2mask,mask2len,validMask,same,net,isPrivate,mkDev,dev,ifByName,normIf,svi,l3ifs,ifUp,linkUp,peer,carries,connect,disconnect,
- tick,later,log,summary,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
+ tick,later,log,summary,vtyOpen,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
  on:f=>S.listeners.push(f),emit}
 })();

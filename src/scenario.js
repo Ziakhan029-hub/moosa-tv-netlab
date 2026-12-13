@@ -73,7 +73,7 @@ const MISSIONS=[
   ['Enable interface Vlan10 on CORE (no shutdown)',()=>d('CORE').svis.get(10).admin],
   ['STAFF-PC1 renews its address (ipconfig /renew) and gets 10.0.10.x',()=>inNet('STAFF-PC1','10.0.10.')],
   ['STAFF-PC1 opens http://intranet.moosa.local',()=>F('http:STAFF-PC1:intranet.moosa.local')]],
- hints:['Walk to rack A and press E on CORE to open its console.','Type: enable → configure terminal → interface vlan 10 → no shutdown','On STAFF-PC1 type ipconfig /renew, then open the Browser tab.']},
+ hints:['Walk to rack A, take the console cable (5) and click CORE. A terminal session opens.','Type: enable → configure terminal → interface vlan 10 → no shutdown','On STAFF-PC1 type ipconfig /renew, then open the Browser tab.']},
 {id:'m3',title:'Put the kiosk on the guest VLAN',lvl:'VLANs',who:'Lobby',
  story:'The lobby kiosk is for visitors and must live in VLAN 20 (GUEST), not with staff. VLAN 20 was deleted from ASW1 by mistake and the kiosk port was moved to VLAN 1.',
  setup(){const a=d('ASW1');a.vlans.delete(20);for(const f of a.ifs)if(f.sw&&f.sw.mode==='access'&&f.sw.vlan===20)f.sw.vlan=1;const g=d('GUEST-KIOSK').ifs[0];g.ip=0;d('GUEST-KIOSK').gw=0},
@@ -119,13 +119,40 @@ const MISSIONS=[
   ['Set ASW2 Gi0/2 to switchport mode trunk',()=>NL.ifByName(d('ASW2'),'Gi0/2').sw.mode==='trunk'],
   ['RECEPTION renews and gets 10.0.10.x',()=>inNet('RECEPTION','10.0.10.')],
   ['PRINTER answers a ping from RECEPTION (10.0.10.50)',()=>F('ping:RECEPTION>10.0.10.50')]],
- hints:['Press 3 for the fiber cable. Fiber only fits the SFP ports (the cages on the right of the switch).','On ASW2: conf t → interface g0/2 → switchport mode trunk','"show interfaces trunk" and "show cdp neighbors" help you check.']},
+ hints:['Press 4 for the fiber cable. Fiber only fits the SFP ports (the cages on the right of the switch).','On ASW2: conf t → interface g0/2 → switchport mode trunk','"show interfaces trunk" and "show cdp neighbors" help you check.']},
+{id:'m9',title:'A stranger on the lobby port',lvl:'Port security',who:'IT security',
+ story:'Last week a visitor unplugged the lobby kiosk and plugged in his own laptop. Lock ASW1 port Fa0/13 so only the kiosk can use it: port security with one sticky MAC address. Then test it with the spare LAPTOP and bring the kiosk back.',
+ setup(){},
+ goals:[['Turn on port security with sticky MAC learning on ASW1 Fa0/13',()=>{const f=NL.ifByName(d('ASW1'),'Fa0/13');return f.ps.on&&f.ps.sticky}],
+  ['The kiosk talks (ipconfig /renew) and its MAC becomes sticky on Fa0/13',()=>{const f=NL.ifByName(d('ASW1'),'Fa0/13');const m=d('GUEST-KIOSK').ifs[0].mac;return f.ps.on&&f.ps.macs.some(x=>x.sticky&&x.mac===m)}],
+  ['Test it: plug LAPTOP\'s Ethernet into Fa0/13 and watch the port shut itself down',()=>F('psviol:ASW1:Fa0/13')],
+  ['Kiosk back on Fa0/13, port recovered, and the kiosk opens http://example.com',()=>F('psviol:ASW1:Fa0/13')&&pairUp('GUEST-KIOSK','eth0','ASW1','Fa0/13')&&F('http:GUEST-KIOSK:example.com')]],
+ hints:['Open ASW1 with the console cable (5). Then: enable → conf t → interface fa0/13 → switchport port-security → switchport port-security mac-address sticky','On GUEST-KIOSK run ipconfig /renew. On ASW1, "show port-security interface fa0/13" now shows one sticky MAC.','Unplug the kiosk (hand), carry a Cat6 (2) from LAPTOP eth0 to ASW1 Fa0/13. After the port goes err-disabled, plug the kiosk back and on ASW1: interface fa0/13 → shutdown → no shutdown.']},
+{id:'m10',title:'Remote access for the IT team',lvl:'SSH',who:'IT team',
+ story:'The IT team is tired of walking to the server room with a console cable. Turn on SSH on CORE so they can manage it from their desks, with a local admin account and no Telnet (Telnet sends passwords in clear text).',
+ setup(){},
+ goals:[['On CORE, set a domain name and generate RSA keys',()=>!!d('CORE').domain&&d('CORE').rsa],
+  ['Create a local user with privilege 15 and a secret',()=>Object.values(d('CORE').users).some(u=>u.priv>=15)],
+  ['VTY lines: login local and transport input ssh (no Telnet)',()=>d('CORE').vty.login==='local'&&d('CORE').vty.transport==='ssh'],
+  ['From STAFF-PC1, log in to CORE over SSH (10.0.10.1)',()=>F('ssh:STAFF-PC1>CORE')]],
+ hints:['On CORE: enable → conf t → ip domain-name moosa.local → crypto key generate rsa modulus 2048','username admin privilege 15 secret Pick-A-Password','line vty 0 4 → login local → transport input ssh. Then on STAFF-PC1: ssh -l admin 10.0.10.1']},
+{id:'m11',title:'Emergency link between switches',lvl:'Crossover cable',who:'Front desk',
+ story:'A cleaner snapped the fiber uplink of ASW2, so the front desk is offline until the new fiber arrives. Join ASW1 Fa0/23 to ASW2 Fa0/23 with copper and carry all VLANs over it. Careful: these Fast Ethernet ports have no auto-MDIX.',
+ setup(){NL.disconnect(NL.ifByName(d('ASW2'),'Gi0/2'));const r=d('RECEPTION');r.ifs[0].ip=0;r.ifs[0].mask=0;r.gw=0},
+ goals:[['Copper link ASW1 Fa0/23 ⇄ ASW2 Fa0/23 is up (right cable type)',()=>pairUp('ASW1','Fa0/23','ASW2','Fa0/23')],
+  ['Both Fa0/23 ports are trunks',()=>NL.ifByName(d('ASW1'),'Fa0/23').sw.mode==='trunk'&&NL.ifByName(d('ASW2'),'Fa0/23').sw.mode==='trunk'],
+  ['RECEPTION renews and gets 10.0.10.x',()=>inNet('RECEPTION','10.0.10.')]],
+ hints:['Switch to switch needs a crossover cable (3). A straight cable (2) plugs in but the link stays dark: try the tester (6).','On both switches: interface fa0/23 → switchport mode trunk','On RECEPTION: ipconfig /renew']},
 {id:'sandbox',title:'Free play',lvl:'Sandbox',who:'You',story:'The whole office network works. Break it, rebuild it, trace packets, try your own designs.',setup(){},goals:[],hints:['Try: traceroute 8.8.8.8 from a staff PC, then watch the packets in the map view (M).']}
 ];
 // Guide arrow: which device each goal happens at. A function gets {carry:'DEVICE the held cable starts at'}.
 const GO={m1:[c=>c.carry==='RECEPTION'?'ASW2':'RECEPTION','RECEPTION','RECEPTION'],
  m2:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m3:['ASW1','ASW1','GUEST-KIOSK','GUEST-KIOSK'],m4:['R1','R1','R1','STAFF-PC1'],
  m5:['STAFF-PC2','SRV-DNS','STAFF-PC2'],m6:['AP1','LAPTOP','LAPTOP'],m7:['CORE','CORE','CORE','GUEST-KIOSK'],
- m8:[c=>c.carry==='CORE'?'ASW2':'CORE','ASW2','RECEPTION','RECEPTION']};
+ m8:[c=>c.carry==='CORE'?'ASW2':'CORE','ASW2','RECEPTION','RECEPTION'],
+ m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],
+ m11:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW2','RECEPTION']};
+// a port-security violation means the kiosk must prove it works again afterwards
+NL.on(t=>{if(t==='psviol')delete NL.S.flags['http:GUEST-KIOSK:example.com']});
 for(const m of MISSIONS)m.go=GO[m.id]||[];
 return{build,MISSIONS,probe}})();

@@ -14,7 +14,7 @@ const MT={
  panelW:{c:[1,.93,.82],r:.9,e:4.2},panelC:{c:[.82,.9,1],r:.9,e:4.5},tray:{c:C('#8e9399'),r:.35,mt:1,mode:8},rod:{c:C('#777b80'),r:.4,mt:1},
  glassFrame:{c:C('#25282c'),r:.3,mt:.9},win:{c:[1,1,1],r:.05,mode:4},red:{c:C('#c42a1c'),r:.35,mt:.2},crac:{c:C('#d7d9dc'),r:.5,mt:.2},grille:{c:C('#585c61'),r:.5,mt:.7,mode:8},
  screenOff:{c:C('#08090a'),r:.15},bezel:{c:C('#141517'),r:.4,mt:.3},kiosk:{c:C('#d4d6d9'),r:.4,mt:.6},lap:{c:C('#b9bcc0'),r:.3,mt:.9},
- cableCu:{c:C('#2e7ad1'),r:.45},cableFi:{c:C('#f29a1d'),r:.4},cableHeld:{c:C('#2e7ad1'),r:.45},cableFiH:{c:C('#f29a1d'),r:.4},boot:{c:C('#b9dcf4'),r:.3},
+ cableCu:{c:C('#2e7ad1'),r:.45},cableXo:{c:C('#d2435f'),r:.45},cableCon:{c:C('#7fc6ee'),r:.5},cableFi:{c:C('#f29a1d'),r:.4},cableHeld:{c:C('#2e7ad1'),r:.45},cableFiH:{c:C('#f29a1d'),r:.4},boot:{c:C('#b9dcf4'),r:.3},
  concrete:{c:C('#6f6e6a'),r:.8,mode:9},plinth:{c:C('#2a2c30'),r:.6},ups:{c:C('#1a1b1d'),r:.45,mt:.4,mode:10},yellow:{c:C('#e8b923'),r:.5}};
 const at=(m,e)=>({...m,mode:5,e:e||0});
 
@@ -264,16 +264,16 @@ function rebuildCables(){const b=new GFX.Builder();cablePaths=new Map();let i=0;
    const s=ap.ring||ap.c,e=v.add(lp.c,[0,.12,0]);const m=v.add(v.scl(v.add(s,e),.5),[0,.4,0]);const pts=[];for(let k=0;k<=24;k++){const t=k/24;pts.push(v.add(v.add(v.scl(s,(1-t)*(1-t)),v.scl(m,2*t*(1-t))),v.scl(e,t*t)))}
    const ord=L.a.dev.type==='ap'?pts:pts.slice().reverse();cablePaths.set(L,{pts:ord,c:cum(ord),wifi:true});continue}
   if(!pa||!pb)continue;const pts=cablePath(pa,pb,i++);if(!pts)continue;
-  const m=L.kind==='fiber'?MT.cableFi:MT.cableCu;b.tube(pts,L.kind==='fiber'?.0042:.0052,m,6);
+  const m=L.kind==='fiber'?MT.cableFi:L.kind==='xo'?MT.cableXo:MT.cableCu;b.tube(pts,L.kind==='fiber'?.0042:.0052,m,6);
   for(const P of[pa,pb]){const bt=v.add(P.p,v.scl(P.n,.012));b.box(bt[0]-.0075,bt[1]-.0065,bt[2]-.0075,bt[0]+.0075,bt[1]+.0065,bt[2]+.0075,L.kind==='fiber'?MT.cableFi:MT.boot)}
   cablePaths.set(L,{pts,c:cum(pts)})}
  GFX.upload('cables',b)}
 function pathAt(L,t){const cp=cablePaths.get(L);if(!cp)return null;const tot=cp.c[cp.c.length-1];const d=t*tot;let i=1;while(i<cp.c.length-1&&cp.c[i]<d)i++;const k=(d-cp.c[i-1])/Math.max(1e-6,cp.c[i]-cp.c[i-1]);return v.add(cp.pts[i-1],v.scl(v.sub(cp.pts[i],cp.pts[i-1]),Math.min(1,Math.max(0,k))))}
 
 /* ---------- held cable (dynamic mesh) ---------- */
-function held(cam,tool,start){const b=new GFX.Builder();if(tool!=='cu'&&tool!=='fiber'){GFX.upload('dyn',b);return}
+function held(cam,tool,start){const b=new GFX.Builder();if(tool!=='cu'&&tool!=='fiber'&&tool!=='xo'&&tool!=='console'){GFX.upload('dyn',b);return}
  const f=cam.fwd,r=v.norm(v.cross(f,[0,1,0])),u=v.cross(r,f);const hand=v.add(v.add(v.add(cam.pos,v.scl(f,.42)),v.scl(r,.17)),v.scl(u,-.2));
- const m=tool==='fiber'?MT.cableFiH:MT.cableHeld;
+ const m=tool==='fiber'?MT.cableFiH:tool==='xo'?MT.cableXo:tool==='console'?MT.cableCon:MT.cableHeld;
  b.box(hand[0]-.008,hand[1]-.008,hand[2]-.008,hand[0]+.008,hand[1]+.008,hand[2]+.008,tool==='fiber'?MT.cableFi:MT.boot);
  if(start){const s=v.add(start.p,v.scl(start.n,.012));const pts=[];const L=Math.hypot(...v.sub(hand,s));const sag=Math.min(.6,L*.25);
   for(let k=0;k<=28;k++){const t=k/28;const p=v.add(v.scl(s,1-t),v.scl(hand,t));p[1]-=Math.sin(Math.PI*t)*sag;pts.push(p)}b.tube(pts,tool==='fiber'?.0042:.0052,m,6)}

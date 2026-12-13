@@ -2,7 +2,10 @@
 const CLI=(()=>{const{ip2n:I,n2ip:N,len2mask,mask2len,S}=NL;
 const pad=(s,n)=>(String(s)+' '.repeat(n)).slice(0,Math.max(n,String(s).length));
 function sess(d){if(!d.sess)d.sess={mode:NL.isHostT(d.type)?'host':'user',ifs:[],pool:null,vlan:null,hist:[],busy:false};return d.sess}
-function prompt(d){const s=sess(d),h=d.name;return{host:'C:\\Users\\'+(d.type==='server'?'Administrator':'staff')+'>',user:h+'>',priv:h+'#',config:h+'(config)#',if:h+(s.ifs.length>1?'(config-if-range)#':'(config-if)#'),vlan:h+'(config-vlan)#',pool:h+'(dhcp-config)#'}[s.mode]}
+function act(d){const s=sess(d);if(s.mode==='host'&&s.remote&&!s.await)return{d:s.remote.dev,s:s.remote.s};return{d,s}}
+function prompt(d){const A=act(d);if(A.s.await)return A.s.await.prompt;return promptOf(A.d,A.s)}
+const secret=d=>{const A=act(d);return !!(A.s.await&&A.s.await.secret)};
+function promptOf(d,s){const h=d.name;return{line:h+'(config-line)#',host:'C:\\Users\\'+(d.type==='server'?'Administrator':'staff')+'>',user:h+'>',priv:h+'#',config:h+'(config)#',if:h+(s.ifs.length>1?'(config-if-range)#':'(config-if)#'),vlan:h+'(config-vlan)#',pool:h+'(dhcp-config)#'}[s.mode]}
 const flag=k=>{S.flags[k]=true;NL.emit('flags')};
 
 /* ---------- interface name parsing ---------- */
@@ -32,7 +35,7 @@ function match(cmd,toks,d){const args=[];let i=0;
  if(i<toks.length)return{fail:i};return{args}}
 
 /* exec */
-add('user','enable',(d,s)=>{s.mode='priv'},'Turn on privileged commands');
+add('user','enable',(d,s,a,o)=>{if(d.enSecret){s.await={prompt:'Password: ',secret:true,fn:(l,o)=>{if(l===d.enSecret)s.mode='priv';else o('% Access denied')}};return}if(s.vty)return o('% No password set');s.mode='priv'},'Turn on privileged commands');
 add(PR,'disable',(d,s)=>{s.mode='user'},'Turn off privileged commands');
 add(PR,'configure terminal',(d,s,a,o)=>{s.mode='config';o('Enter configuration commands, one per line.  End with CNTL/Z.')},'Enter configuration mode');
 add(EX,'ping <rest>',(d,s,a,o)=>iosPing(d,a[0],o),'Send echo messages');
@@ -53,6 +56,10 @@ add(EX,'show ip dhcp binding',(d,s,a,o)=>o(showBind(d)),'DHCP address bindings')
 add(EX,'show ip nat translations',(d,s,a,o)=>o(showNat(d)),'NAT translation table');
 add(EX,'show access-lists',(d,s,a,o)=>o(showAcl(d)),'Access lists');
 add(EX,'show cdp neighbors',(d,s,a,o)=>o(showCdp(d)),'Directly connected neighbours');
+add(EX,'show port-security interface <if>',(d,s,a,o)=>o(showPsIf(d,a[0])),'Port security on one port');
+add(EX,'show port-security address',(d,s,a,o)=>o(showPsAddr(d)),'Secure MAC addresses');
+add(EX,'show port-security',(d,s,a,o)=>{flag('cmd:'+d.name+':show port-security');o(showPs(d))},'Port security summary');
+add(EX,'show ip ssh',(d,s,a,o)=>o(d.rsa?`SSH Enabled - version 2.0\nAuthentication timeout: 120 secs; Authentication retries: 3\nVTY login: ${d.vty.login||'not set'} · transport input: ${d.vty.transport}`:'%SSH has not been enabled'),'SSH server status');
 add(EX,'show version',(d,s,a,o)=>o(`NetLab OS Software, ${d.model}\nUptime is ${Math.floor(S.now/60)} minutes\n${d.ifs.filter(f=>f.kind!=='wifi').length} interfaces\nConfiguration register is 0x2102`),'System version');
 add(PR,'copy running-config startup-config',(d,s,a,o)=>{d.startup=runConf(d);d.saved=true;o('Destination filename [startup-config]?\nBuilding configuration...\n[OK]')},'Save the configuration');
 add(PR,'write memory',(d,s,a,o)=>{d.startup=runConf(d);d.saved=true;o('Building configuration...\n[OK]')},'Save the configuration');
@@ -64,6 +71,29 @@ add(EX,'exit',(d,s)=>{s.mode='user'},'Exit');
 add(CF,'hostname <word>',(d,s,a)=>{d.name=a[0];NL.emit('rename',d)},'Set system name');
 add(CF+' '+IF,'interface range <rest>',(d,s,a,o)=>{const L=ifRange(d,a[0]);if(!L||!L.length)return o('% Invalid interface range');s.ifs=L;s.mode='if'},'Configure a range of interfaces');
 add(CF+' '+IF,'interface <if>',(d,s,a,o)=>{s.ifs=[a[0]];s.mode='if'},'Select an interface');
+add(CF,'ip domain-name <word>',(d,s,a)=>{d.domain=a[0];NL.emit('cfg',d)},'Domain name (needed for RSA keys)');
+add(CF,'ip domain name <word>',(d,s,a)=>{d.domain=a[0];NL.emit('cfg',d)},'Domain name (needed for RSA keys)');
+add(CF,'no ip domain-name [rest]',(d)=>{d.domain=''},'Remove the domain name');
+add(CF,'crypto key generate rsa [rest]',(d,s,a,o)=>{if(!d.domain)return o('% Please define a domain-name first.');const bits=+((a[0]||'').match(/\d{3,4}/)||[1024])[0];if(bits<768)o('% SSH version 2 needs a modulus of 768 bits or more.');
+ o(`The name for the keys will be: ${d.name}.${d.domain}\n% The key modulus size is ${bits} bits\n% Generating ${bits} bit RSA keys, keys will be non-exportable...\n[OK] (elapsed time was 1 seconds)\n%SSH-5-ENABLED: SSH 2.0 has been enabled`);d.rsa=bits>=768;flag('rsa:'+d.name);NL.emit('cfg',d)},'Make the RSA keys that turn on SSH');
+add(CF,'crypto key zeroize rsa',(d,s,a,o)=>{d.rsa=false;o('%SSH-5-DISABLED: SSH 2.0 has been disabled')},'Delete the RSA keys');
+add(CF,'ip ssh version <n>',(d,s,a,o)=>{if(a[0]!==2&&a[0]!==1)return o('% Version must be 1 or 2')},'SSH protocol version');
+add(CF,'username <word> privilege <n> secret <word>',(d,s,a)=>{d.users[a[0]]={secret:a[2],priv:a[1]};NL.emit('cfg',d)},'Local user with a privilege level');
+add(CF,'username <word> secret <word>',(d,s,a)=>{d.users[a[0]]={secret:a[1],priv:1};NL.emit('cfg',d)},'Local user (hashed secret)');
+add(CF,'username <word> password <word>',(d,s,a)=>{d.users[a[0]]={secret:a[1],priv:1,plain:true};NL.emit('cfg',d)},'Local user (plain password)');
+add(CF,'no username <word>',(d,s,a)=>{delete d.users[a[0]];NL.emit('cfg',d)},'Delete a local user');
+add(CF,'enable secret <word>',(d,s,a)=>{d.enSecret=a[0]},'Password for enable');
+add(CF,'enable password <word>',(d,s,a)=>{d.enSecret=a[0]},'Password for enable');
+add(CF,'no enable secret',(d)=>{d.enSecret=''},'Remove the enable password');
+add(CF,'line vty <n> <n>',(d,s,a,o)=>{if(d.type!=='switch'&&d.type!=='l3switch'&&d.type!=='router')return o('% No VTY lines on this device');s.line='vty';s.mode='line'},'Remote login lines (SSH/Telnet)');
+add(CF,'line console <n>',(d,s)=>{s.line='con';s.mode='line'},'The console port');
+add('line','login local',(d,s)=>{if(s.line==='vty'){d.vty.login='local';NL.emit('cfg',d)}},'Check usernames and secrets from this device');
+add('line','login',(d,s,a,o)=>{if(s.line==='vty'){if(!d.vty.pass)o('% Login disabled on line, until \'password\' is set');d.vty.login='line'}},'Check the line password');
+add('line','no login',(d,s)=>{if(s.line==='vty')d.vty.login=null},'No login check');
+add('line','password <word>',(d,s,a)=>{if(s.line==='vty')d.vty.pass=a[0]},'Line password');
+add('line','transport input <rest>',(d,s,a,o)=>{if(s.line!=='vty')return;const w=a[0].toLowerCase().split(/\s+/);if(w.some(x=>!/^(ssh|telnet|all|none)$/.test(x)))return o('% Use ssh, telnet, all or none');d.vty.transport=w.includes('all')||w.includes('ssh')&&w.includes('telnet')?'all':w[0];NL.emit('cfg',d)},'Which protocols may log in');
+add('line','exec-timeout <rest>',()=>{},'Idle timeout');
+add('line','logging synchronous',()=>{},'Keep log messages tidy');
 add(CF,'vlan <n>',(d,s,a,o)=>{if(!NL.isSwitchT(d.type))return o('% VLANs need a switch');if(a[0]<1||a[0]>4094)return o('% Bad VLAN id');if(!d.vlans.has(a[0]))d.vlans.set(a[0],'VLAN'+String(a[0]).padStart(4,'0'));s.vlan=a[0];s.mode='vlan';NL.emit('cfg',d)},'Create or edit a VLAN');
 add(CF,'no vlan <n>',(d,s,a,o)=>{if(a[0]===1)return o('%Default VLAN 1 may not be deleted.');d.vlans.delete(a[0]);NL.emit('cfg',d)},'Delete a VLAN');
 add(CF,'ip routing',(d,s,a,o)=>{if(d.type!=='l3switch'&&d.type!=='router')return o('% This switch cannot route (Layer 2 only)');d.ipRouting=true},'Enable IP routing');
@@ -80,10 +110,10 @@ add(CF,'no ip nat inside source list <n> interface <if> overload',(d)=>{d.nat.ov
 add(CF,'no ip nat inside source [rest]',(d)=>{d.nat.over=false;d.nat.list=null},'Remove PAT');
 add(CF,'access-list <n> <rest>',(d,s,a,o)=>aclAdd(d,a[0],a[1],o),'Add an access-list entry');
 add(CF,'no access-list <n>',(d,s,a)=>{delete d.acls[a[0]];NL.emit('cfg',d)},'Delete an access list');
-add(CF+' '+IF+' vlan pool','do <rest>',(d,s,a,o)=>{const m=s.mode;s.mode='priv';const r=run(d,a[0],o,true);s.mode=m;return r},'Run an exec command');
-add(CF+' '+IF+' vlan pool','end',(d,s)=>{s.mode='priv';s.ifs=[]},'Back to privileged mode');
+add(CF+' '+IF+' vlan pool line','do <rest>',(d,s,a,o)=>{const m=s.mode;s.mode='priv';const r=run(d,a[0],o,true,s);s.mode=m;return r},'Run an exec command');
+add(CF+' '+IF+' vlan pool line','end',(d,s)=>{s.mode='priv';s.ifs=[]},'Back to privileged mode');
 add(CF,'exit',(d,s)=>{s.mode='priv'},'Exit configuration mode');
-add(IF+' vlan pool','exit',(d,s)=>{s.mode='config';s.ifs=[]},'Exit to global configuration');
+add(IF+' vlan pool line','exit',(d,s)=>{s.mode='config';s.ifs=[]},'Exit to global configuration');
 /* interface */
 const each=(s,fn)=>{for(const f of s.ifs)fn(f)};
 const needL3=(f,o)=>{if(f.sw){o(`% ${f.name} is a switch port. Use "no switchport" first (L3 switch) or configure an SVI (interface vlan X).`);return false}return true};
@@ -91,7 +121,7 @@ add(IF,'ip address <ip> <mask>',(d,s,a,o)=>each(s,f=>{if(!needL3(f,o))return;if(
  const clash=NL.l3ifs(d).find(x=>x!==f&&x.ip&&x.mask&&NL.same(x.ip,a[0],x.mask));if(clash)return o(`% ${N(a[0])} overlaps with ${clash.name}`);f.ip=a[0];f.mask=a[1];f.dhcpc=false;NL.emit('cfg',d)}),'Set the IP address');
 add(IF,'ip address dhcp',(d,s,a,o)=>each(s,f=>{if(!needL3(f,o))return;f.dhcpc=true;NL.dhcpStart(d,f)}),'Get the address from DHCP');
 add(IF,'no ip address',(d,s)=>each(s,f=>{f.ip=0;f.mask=0;NL.emit('cfg',d)}),'Remove the IP address');
-add(IF,'shutdown',(d,s,a,o)=>each(s,f=>{f.admin=false;o(`%LINK-5-CHANGED: Interface ${f.name}, changed state to administratively down`);NL.emit('links')}),'Disable the interface');
+add(IF,'shutdown',(d,s,a,o)=>each(s,f=>{f.admin=false;f.err=false;o(`%LINK-5-CHANGED: Interface ${f.name}, changed state to administratively down`);NL.emit('links')}),'Disable the interface');
 add(IF,'no shutdown',(d,s,a,o)=>each(s,f=>{f.admin=true;const up=NL.ifUp(f);o(`%LINK-5-CHANGED: Interface ${f.name}, changed state to ${up?'up':'down'}`);if(up)o(`%LINEPROTO-5-UPDOWN: Line protocol on Interface ${f.name}, changed state to up`);NL.emit('links');if(f.link){const p=NL.peer(f);if(p&&NL.isHostT(p.dev.type)&&p.dev.dhcp)NL.later(1,()=>NL.dhcpStart(p.dev,p))}}),'Enable the interface');
 add(IF,'description <rest>',(d,s,a)=>each(s,f=>{f.desc=a[0]}),'Interface description');
 add(IF,'switchport mode access|trunk',(d,s,a,o)=>each(s,f=>{if(!f.sw)return o('% Not a switch port');f.sw.mode=a[0];NL.emit('cfg',d)}),'Access or trunk');
@@ -112,6 +142,14 @@ add(IF,'no ip nat inside|outside',(d,s)=>each(s,f=>{f.nat=null}),'Remove NAT sid
 add(IF,'ip access-group <n> in|out',(d,s,a,o)=>each(s,f=>{if(!needL3(f,o))return;if(a[1]==='in')f.aclIn=a[0];else f.aclOut=a[0];if(!d.acls[a[0]])o(`% Warning: access-list ${a[0]} does not exist yet (everything is permitted until it does)`);NL.emit('cfg',d)}),'Apply an ACL');
 add(IF,'no ip access-group <n> in|out',(d,s,a)=>each(s,f=>{if(a[1]==='in')f.aclIn=null;else f.aclOut=null;NL.emit('cfg',d)}),'Remove an ACL');
 add(IF,'no ip access-group [rest]',(d,s)=>each(s,f=>{f.aclIn=null;f.aclOut=null}),'Remove ACLs');
+const psOk=(f,o)=>{if(!f.ps){o('% Port security works on switch access ports');return false}if(f.sw.mode!=='access'){o(`Command rejected: ${f.name} is a trunk port.`);return false}return true};
+add(IF,'switchport port-security',(d,s,a,o)=>each(s,f=>{if(psOk(f,o)){f.ps.on=true;NL.emit('cfg',d)}}),'Turn on port security');
+add(IF,'no switchport port-security',(d,s)=>each(s,f=>{if(f.ps){f.ps.on=false;f.ps.macs=[];f.err=false;NL.emit('cfg',d);NL.emit('links')}}),'Turn off port security');
+add(IF,'switchport port-security maximum <n>',(d,s,a,o)=>each(s,f=>{if(!psOk(f,o))return;if(a[0]<1||a[0]>132)return o('% Maximum is 1 to 132');f.ps.max=a[0];NL.emit('cfg',d)}),'How many MACs may use the port');
+add(IF,'switchport port-security mac-address sticky',(d,s,a,o)=>each(s,f=>{if(!psOk(f,o))return;f.ps.sticky=true;for(const m of f.ps.macs)m.sticky=true;NL.emit('cfg',d)}),'Remember learned MACs in the config');
+add(IF,'no switchport port-security mac-address sticky',(d,s)=>each(s,f=>{if(f.ps){f.ps.sticky=false;f.ps.macs=f.ps.macs.filter(m=>m.static)}}),'Stop sticky learning');
+add(IF,'switchport port-security mac-address <word>',(d,s,a,o)=>each(s,f=>{if(!psOk(f,o))return;const m=a[0].toLowerCase().replace(/[.\-:]/g,'').replace(/(..)(?!$)/g,'$1:');if(!/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/.test(m))return o('% Invalid MAC address');if(!f.ps.macs.some(x=>x.mac===m))f.ps.macs.push({mac:m,static:true});NL.emit('cfg',d)}),'Allow one MAC address');
+add(IF,'switchport port-security violation shutdown|restrict|protect',(d,s,a,o)=>each(s,f=>{if(psOk(f,o)){f.ps.viol=a[0];NL.emit('cfg',d)}}),'What to do with an unknown MAC');
 add(IF,'speed auto|10|100|1000',()=>{},'Port speed');
 add(IF,'duplex auto|full|half',()=>{},'Duplex');
 /* vlan */
@@ -134,7 +172,7 @@ const wcs=w=>w.any?'any':w.wc===0?'host '+N(w.ip):N(w.ip)+' '+N(w.wc);
 const aclLine=(n,r)=>`access-list ${n} ${r.action} ${r.ext?r.proto+' ':''}${wcs(r.src)}${r.ext?' '+wcs(r.dst):''}${r.port?' eq '+r.port:''}`;
 
 /* ---------- show output ---------- */
-function stat(f){if(!f.admin)return['administratively down','down'];const u=NL.ifUp(f);return[u?'up':'down',u?'up':'down']}
+function stat(f){if(!f.admin)return['administratively down','down'];if(f.err)return['down','down (err-disabled)'];const u=NL.ifUp(f);return[u?'up':'down',u?'up':'down']}
 function showIpBrief(d){let s='Interface              IP-Address      OK? Method Status                Protocol\n';
  const L=d.ifs.filter(f=>f.kind!=='wifi').concat([...d.svis.values()]);
  for(const f of L){const[a,b]=stat(f);s+=pad(f.name,23)+pad(f.ip?N(f.ip):'unassigned',16)+'YES '+pad(f.dhcpc?'DHCP':f.ip?'manual':'unset',7)+pad(a,22)+b+'\n'}return s}
@@ -154,30 +192,44 @@ function showVlan(d){if(!NL.isSwitchT(d.type))return '% Not a switch';let s='VLA
  const orphan=[...new Set(d.ifs.filter(f=>f.sw&&f.sw.mode==='access'&&!d.vlans.has(f.sw.vlan)).map(f=>f.sw.vlan))];
  if(orphan.length)s+=`\n! Ports assigned to missing VLAN(s) ${orphan.join(', ')} are inactive`;return s}
 function showStatus(d){let s='Port       Name               Status       Vlan       Duplex  Speed Type\n';
- for(const f of d.ifs){if(f.kind==='wifi')continue;const st=!f.admin?'disabled':NL.ifUp(f)?'connected':'notconnect';const v=!f.sw?'routed':f.sw.mode==='trunk'?'trunk':f.sw.vlan;
+ for(const f of d.ifs){if(f.kind==='wifi')continue;const st=!f.admin?'disabled':f.err?'err-disabled':NL.ifUp(f)?'connected':'notconnect';const v=!f.sw?'routed':f.sw.mode==='trunk'?'trunk':f.sw.vlan;
   s+=pad(f.name,11)+pad((f.desc||'').slice(0,18),19)+pad(st,13)+pad(v,11)+pad('a-full',8)+pad(f.kind==='fiber'?'a-1000':f.name.startsWith('Fa')?'a-100':'a-1000',7)+(f.kind==='fiber'?'1000BaseSX SFP':'10/100/1000BaseTX')+'\n'}return s}
 function showTrunk(d){const T=d.ifs.filter(f=>f.sw&&f.sw.mode==='trunk');if(!T.length)return 'No trunk ports.';let s='Port        Mode         Encapsulation  Status        Native vlan\n';
  for(const f of T)s+=pad(f.name,12)+pad('on',13)+pad('802.1q',15)+pad(NL.ifUp(f)?'trunking':'not-trunking',14)+f.sw.native+'\n';
  s+='\nPort        Vlans allowed on trunk\n';for(const f of T)s+=pad(f.name,12)+(f.sw.allowed?f.sw.allowed.join(','):'1-4094')+'\n';return s}
 function showIf(d,f){if(!f)return '% Invalid interface';const[a,b]=stat(f);const p=NL.peer(f);
- return `${f.name} is ${a}, line protocol is ${b}\n  Hardware is ${f.kind==='fiber'?'1000BaseSX SFP':f.isSvi?'EtherSVI':'Gigabit Ethernet'}, address is ${f.mac}\n`+(f.ip?`  Internet address is ${N(f.ip)}/${mask2len(f.mask)}\n`:'')+(f.desc?`  Description: ${f.desc}\n`:'')+(p?`  Connected to ${p.dev.name} ${p.name} (${f.link.kind==='fiber'?'fiber':'Cat6'})\n`:'')+`  ${f.rx} packets input, ${f.tx} packets output`}
+ return `${f.name} is ${a}, line protocol is ${b}\n  Hardware is ${f.kind==='fiber'?'1000BaseSX SFP':f.isSvi?'EtherSVI':'Gigabit Ethernet'}, address is ${f.mac}\n`+(f.ip?`  Internet address is ${N(f.ip)}/${mask2len(f.mask)}\n`:'')+(f.desc?`  Description: ${f.desc}\n`:'')+(p?`  Connected to ${p.dev.name} ${p.name} (${f.link.kind==='fiber'?'fiber':f.link.kind==='xo'?'Cat6 crossover':'Cat6 straight-through'})\n`:'')+(f.link&&f.link.bad?`  No link: ${f.link.bad}\n`:'')+(f.err?'  Err-disabled by port security. Remove the cause, then shutdown and no shutdown.\n':'')+`  ${f.rx} packets input, ${f.tx} packets output`}
+const psPorts=d=>d.ifs.filter(f=>f.ps&&f.ps.on);
+function showPs(d){if(!NL.isSwitchT(d.type))return '% Not a switch';let s='Secure Port  MaxSecureAddr  CurrentAddr  SecurityViolation  Security Action\n               (Count)       (Count)          (Count)\n---------------------------------------------------------------------------\n';
+ for(const f of psPorts(d))s+=pad(f.name,13)+pad(f.ps.max,15)+pad(f.ps.macs.length,13)+pad(f.ps.count,19)+f.ps.viol[0].toUpperCase()+f.ps.viol.slice(1)+'\n';
+ return s+'---------------------------------------------------------------------------\nTotal Addresses in System : '+psPorts(d).reduce((n,f)=>n+f.ps.macs.length,0)}
+function showPsIf(d,f){if(!f||!f.ps)return '% Invalid interface';const P=f.ps;
+ return `Port Security              : ${P.on?'Enabled':'Disabled'}\nPort Status                : ${!P.on?'Secure-down':f.err?'Secure-shutdown':NL.ifUp(f)?'Secure-up':'Secure-down'}\nViolation Mode             : ${P.viol[0].toUpperCase()+P.viol.slice(1)}\nMaximum MAC Addresses      : ${P.max}\nTotal MAC Addresses        : ${P.macs.length}\nConfigured MAC Addresses   : ${P.macs.filter(m=>m.static).length}\nSticky MAC Addresses       : ${P.macs.filter(m=>m.sticky).length}\nLast Source Address        : ${P.last||(P.macs[0]||{}).mac||'0000.0000.0000'}\nSecurity Violation Count   : ${P.count}`}
+function showPsAddr(d){let s='          Secure Mac Address Table\n-----------------------------------------------------------\nVlan    Mac Address         Type                     Ports\n----    -----------         ----                     -----\n';
+ for(const f of psPorts(d))for(const m of f.ps.macs)s+=pad(f.sw.vlan,8)+pad(m.mac,20)+pad(m.static?'SecureConfigured':m.sticky?'SecureSticky':'SecureDynamic',25)+f.name+'\n';return s}
 function showBind(d){let s='IP address       Client-ID/Hardware address  Lease expiration  Type\n';for(const p of d.pools)for(const[m,ip]of Object.entries(p.leases||{}))s+=pad(N(ip),17)+pad(m,28)+pad('1 day',18)+'Automatic\n';return s}
 function showNat(d){let s='Pro  Inside global         Inside local          Outside global\n';for(const[k,e]of d.nat.table)s+=pad(e.proto,5)+pad(N(e.pub)+':'+k.slice(1),22)+pad(N(e.ip)+':'+(e.port||e.id),22)+N(e.dst)+'\n';return d.nat.table.size?s:s+'(empty: no traffic has been translated yet)'}
 function showAcl(d){const ks=Object.keys(d.acls);if(!ks.length)return 'No access lists configured.';let s='';for(const n of ks){s+=`${+n<100?'Standard':'Extended'} IP access list ${n}\n`;d.acls[n].forEach((r,i)=>{s+=`    ${(i+1)*10} ${aclLine(n,r).replace(/^access-list \d+ /,'')}${r.hits?` (${r.hits} matches)`:''}\n`})}return s}
 function showCdp(d){let s='Device ID        Local Intrfce     Platform           Port ID\n';for(const f of d.ifs){const p=NL.peer(f);if(!p||!NL.linkUp(f))continue;s+=pad(p.dev.name,17)+pad(f.name,18)+pad(p.dev.model.split(' ')[0],19)+p.name+'\n'}return s}
 function runConf(d){const L=['Building configuration...','','Current configuration:','!','hostname '+d.name,'!'];
+ if(d.enSecret)L.push('enable secret 5 $1$mERr$'+btoa(d.enSecret).replace(/=/g,'').slice(0,18),'!');
+ for(const[u,x]of Object.entries(d.users||{}))L.push(`username ${u}${x.priv>1?' privilege '+x.priv:''} ${x.plain?'password 0 '+x.secret:'secret 5 $1$'+btoa(x.secret).replace(/=/g,'').slice(0,16)}`);
+ if(d.domain)L.push('ip domain-name '+d.domain);if(d.rsa)L.push('ip ssh version 2');if(d.domain||d.rsa||Object.keys(d.users||{}).length)L.push('!');
  if(d.type==='l3switch'&&d.ipRouting)L.push('ip routing','!');
  for(const p of d.pools){L.push('ip dhcp pool '+p.name);if(p.mask)L.push(' network '+N(p.net)+' '+N(p.mask));if(p.gw)L.push(' default-router '+N(p.gw));if(p.dns)L.push(' dns-server '+N(p.dns));L.push('!')}
  if(NL.isSwitchT(d.type))for(const[v,n]of d.vlans)if(v!==1)L.push('vlan '+v,' name '+n,'!');
  for(const f of d.ifs.concat([...d.svis.values()])){if(f.kind==='wifi')continue;L.push('interface '+f.name);if(f.desc)L.push(' description '+f.desc);
   if(f.sw){if(f.sw.mode==='trunk'){L.push(' switchport mode trunk');if(f.sw.allowed)L.push(' switchport trunk allowed vlan '+f.sw.allowed.join(','));if(f.sw.native!==1)L.push(' switchport trunk native vlan '+f.sw.native)}else{if(f.sw.vlan!==1)L.push(' switchport access vlan '+f.sw.vlan);L.push(' switchport mode access')}}
   else{if(d.type==='l3switch'&&!f.isSvi)L.push(' no switchport');L.push(f.dhcpc?' ip address dhcp':f.ip?' ip address '+N(f.ip)+' '+N(f.mask):' no ip address')}
+  if(f.ps&&f.ps.on){L.push(' switchport port-security');if(f.ps.max!==1)L.push(' switchport port-security maximum '+f.ps.max);if(f.ps.viol!=='shutdown')L.push(' switchport port-security violation '+f.ps.viol);if(f.ps.sticky)L.push(' switchport port-security mac-address sticky');
+   for(const m of f.ps.macs)if(m.sticky||m.static)L.push(' switchport port-security mac-address '+(m.sticky?'sticky ':'')+m.mac)}
   if(f.helper)L.push(' ip helper-address '+N(f.helper));if(f.nat)L.push(' ip nat '+f.nat);if(f.aclIn)L.push(' ip access-group '+f.aclIn+' in');if(f.aclOut)L.push(' ip access-group '+f.aclOut+' out');
   if(!f.admin)L.push(' shutdown');L.push('!')}
  if(d.nat.over)L.push(`ip nat inside source list ${d.nat.list} interface ${d.nat.ifc} overload`);
  for(const r of d.routes)L.push('ip route '+N(r.net)+' '+N(r.mask)+' '+N(r.via));
  if(d.type==='switch'&&d.gw)L.push('ip default-gateway '+N(d.gw));
  for(const n of Object.keys(d.acls))for(const r of d.acls[n])L.push(aclLine(n,r));
+ if(d.type==='switch'||d.type==='l3switch'||d.type==='router'){const V=d.vty;L.push('!','line con 0',' logging synchronous','line vty 0 4');if(V.pass)L.push(' password '+V.pass);L.push(V.login==='local'?' login local':V.login?' login':' no login');if(V.transport!=='all')L.push(' transport input '+V.transport)}
  L.push('!','end');return L.join('\n')}
 
 /* ---------- ping / traceroute ---------- */
@@ -195,7 +247,8 @@ async function iosTrace(d,t,o){const ip=await target(d,t,o);if(ip===null)return;
 async function hostCmd(d,line,o){const t=line.trim().split(/\s+/);const c=(t[0]||'').toLowerCase();const f=d.ifs.find(x=>x.kind==='wifi'&&x.link)||d.ifs[0];
  const flagCmd=()=>flag('cmd:'+d.name+':'+c);
  if(!c)return;
- if(c==='help'||c==='?')return o('Commands: ipconfig [/all | /renew | /release], ping <host> [-n N], tracert <host>, nslookup <name>, arp -a, curl <url>, hostname, getmac, cls');
+ if(c==='help'||c==='?')return o('Commands: ipconfig [/all | /renew | /release], ping <host> [-n N], tracert <host>, nslookup <name>, arp -a, curl <url>, ssh -l <user> <host>, telnet <host>, hostname, getmac, cls');
+ if(c==='ssh'||c==='telnet')return vtyCmd(d,c,t.slice(1),o);
  if(c==='cls')return o('','clear');
  if(c==='hostname')return o(d.name);
  if(c==='getmac')return o(d.ifs.map(x=>x.mac.replace(/:/g,'-').toUpperCase()+'   '+x.name).join('\n'));
@@ -226,25 +279,47 @@ async function hostCmd(d,line,o){const t=line.trim().split(/\s+/);const c=(t[0]|
   return o(`<html><title>${r.title}</title>\n<body>${r.body}</body></html>`)}
  return o(`'${t[0]}' is not recognized as an internal or external command. Type help.`)}
 
+async function vtyCmd(d,kind,args,o){const s=sess(d);let user='',host='';
+ for(let i=0;i<args.length;i++){if(args[i]==='-l'){user=args[++i]||'';continue}if(args[i].includes('@')){[user,host]=args[i].split('@');continue}if(!host)host=args[i]}
+ if(!host)return o(kind==='ssh'?'usage: ssh -l <user> <host>   or   ssh <user>@<host>':'usage: telnet <host>');
+ if(kind==='ssh'&&!user)return o('ssh needs a username: ssh -l admin '+host);
+ const ip=await target(d,host,o);if(ip===null)return;const port=kind==='ssh'?22:23;if(kind==='telnet')o(`Connecting To ${host}...`);
+ const r=await NL.vtyOpen(d,ip,kind);
+ if(r.err)return o(kind==='ssh'?`ssh: connect to host ${host} port ${port}: ${r.err==='noroute'?'Network is unreachable':'Connection timed out'}`:`Could not open connection to the host, on port ${port}: Connect failed`);
+ if(!r.ok){flag('vtyfail:'+d.name+':'+kind);const M={refused:kind==='ssh'?'Connection refused':'Connect failed: connection refused',nokeys:'Connection refused (the device has no RSA keys yet, so its SSH server is off)',
+   nologin:'Connection closed by remote host (its VTY lines need "login local" for SSH)',nousers:'Permission denied (the device has no local usernames)',nopass:'Password required, but none set'};
+  return o(kind==='ssh'?`ssh: connect to host ${host} port ${port}: ${M[r.why]||'Connection refused'}`:`\n${M[r.why]||'Connection refused'}\n\nConnection to host lost.`)}
+ const t=r.dev;if(!t)return o('Connection closed.');
+ const open=u=>{s.remote={dev:t,ip:host,kind,s:{mode:u&&u.priv>=15?'priv':'user',ifs:[],pool:null,vlan:null,hist:[],busy:false,vty:true}};flag(kind+':'+d.id+'>'+t.id);
+  o(`\n${kind==='ssh'?'Encrypted (SSH 2.0) session':'Telnet session (sent in clear text)'} to ${t.name}. Type exit to disconnect.\n`)};
+ const pw=(who,ok)=>{s.await={prompt:who,secret:true,fn:(l,o)=>{if(ok(l))return;o(kind==='ssh'?'Permission denied, please try again.':'% Login invalid')}}};
+ if(r.login==='local'){if(kind==='ssh')return pw(`${user}@${host}'s password: `,l=>{const u=t.users[user];if(u&&u.secret===l){open(u);return true}});
+  s.await={prompt:'Username: ',fn:(u1,o)=>{user=u1;pw('Password: ',l=>{const u=t.users[user];if(u&&u.secret===l){open(u);return true}})}};return}
+ if(r.login==='line')return pw('Password: ',l=>{if(l===t.vty.pass){open(null);return true}});
+ open(null)}
+
 /* ---------- dispatcher ---------- */
-function run(d,line,o,inner){const s=sess(d);line=line.replace(/\s+$/,'');if(!line.trim())return;
+function run(d,line,o,inner,so){let s=so;if(!s){const A=act(d);if(A.s.await){const w=A.s.await;A.s.await=null;return w.fn(line,o)}
+  const H=sess(d);if(A.d!==d&&/^(exit|logout|quit)$/i.test(line.trim())&&(A.s.mode==='user'||A.s.mode==='priv')){H.hist.push(line);o(`\nConnection to ${H.remote.ip} closed.`);H.remote=null;return}
+  if(A.d!==d){if(line.trim()){H.hist.push(line);if(H.hist.length>60)H.hist.shift()}inner=true}d=A.d;s=A.s}
+ line=line.replace(/\s+$/,'');if(!line.trim())return;
  if(!inner){s.hist.push(line);if(s.hist.length>60)s.hist.shift()}
  if(s.mode==='host')return hostCmd(d,line,o);
  const toks=line.trim().split(/\s+/);
- if(toks[toks.length-1].endsWith('?'))return o(help(d,line));
+ if(toks[toks.length-1].endsWith('?'))return o(help(d,line,s));
  const cands=C.filter(c=>c.modes.includes(s.mode));let best=-1,inc=false;
  for(const c of cands){const r=match(c,toks,d);if(r.args){d.saved=false;return c.fn(d,s,r.args,o)}if(r.inc&&r.fail>=toks.length)inc=true;if(r.fail>best)best=r.fail}
  if(s.mode==='priv'||s.mode==='user'){const w=toks[0].toLowerCase();if(s.mode==='user'&&['configure','show','copy','write'].some(k=>k.startsWith(w))&&w.length>1){if(w.startsWith('sh')||w.startsWith('show')){}else return o('% Use "enable" first to reach privileged mode (#).')}}
  if(inc)return o('% Incomplete command.');
  const pos=toks.slice(0,Math.max(0,best)).join(' ').length+(best>0?1:0);
- return o(' '.repeat(prompt(d).length+pos)+'^\n% Invalid input detected at \'^\' marker.')}
-function help(d,line){const s=sess(d);const toks=line.trim().replace(/\?$/,'').split(/\s+/).filter(Boolean);const partial=!/\s\?$/.test(line)&&!/^\?$/.test(line.trim());
+ return o(' '.repeat(promptOf(d,s).length+pos)+'^\n% Invalid input detected at \'^\' marker.')}
+function help(d,line,s){s=s||sess(d);const toks=line.trim().replace(/\?$/,'').split(/\s+/).filter(Boolean);const partial=!/\s\?$/.test(line)&&!/^\?$/.test(line.trim());
  const prefix=partial?toks.pop()||'':'';const out=new Map();
  for(const c of C.filter(c=>c.modes.includes(s.mode))){let ok=true;for(let i=0;i<toks.length;i++){const w=c.w[i];if(!w){ok=false;break}if(isKw(w)&&!w.split('|').some(o=>o.startsWith(toks[i].toLowerCase()))){ok=false;break}}
   if(!ok)continue;const w=c.w[toks.length];if(!w){out.set('<cr>','');continue}for(const k of w.split('|'))if(k.startsWith(prefix))out.set(k,c.w.length===toks.length+1?c.help:'')}
  if(!out.size)return '% Unrecognized command';return [...out].map(([k,h])=>'  '+pad(k,24)+h).join('\n')}
-function complete(d,line){const s=sess(d);if(s.mode==='host')return line;const toks=line.split(/\s+/);const last=toks.pop();if(!last)return line;
+function complete(d,line){const A=act(d);d=A.d;const s=A.s;if(s.mode==='host'||s.await)return line;const toks=line.split(/\s+/);const last=toks.pop();if(!last)return line;
  const set=new Set();for(const c of C.filter(c=>c.modes.includes(s.mode))){const w=c.w[toks.length];if(!w||!isKw(w))continue;let ok=true;for(let i=0;i<toks.length;i++){const k=c.w[i];if(isKw(k)&&!k.split('|').some(o=>o.startsWith(toks[i].toLowerCase()))){ok=false;break}}if(ok)for(const k of w.split('|'))if(k.startsWith(last.toLowerCase()))set.add(k)}
  if(set.size===1)return toks.concat([[...set][0]]).join(' ')+' ';return line}
 function cmds(mode){return C.filter(c=>c.modes.includes(mode)).map(c=>c.w.join(' '))}
-return{run,prompt,sess,complete,runConf,showIpBrief,cmds,aclLine}})();
+return{run,prompt,sess,act,secret,complete,runConf,showIpBrief,cmds,aclLine}})();
