@@ -5,7 +5,7 @@ function sess(d){if(!d.sess)d.sess={mode:NL.isHostT(d.type)?'host':'user',ifs:[]
 function act(d){const s=sess(d);if(s.mode==='host'&&s.remote&&!s.await)return{d:s.remote.dev,s:s.remote.s};return{d,s}}
 function prompt(d){const A=act(d);if(A.s.await)return A.s.await.prompt;return promptOf(A.d,A.s)}
 const secret=d=>{const A=act(d);return !!(A.s.await&&A.s.await.secret)};
-function promptOf(d,s){const h=d.name;return{line:h+'(config-line)#',host:'C:\\Users\\'+(d.type==='server'?'Administrator':'staff')+'>',user:h+'>',priv:h+'#',config:h+'(config)#',if:h+(s.ifs.length>1?'(config-if-range)#':'(config-if)#'),vlan:h+'(config-vlan)#',pool:h+'(dhcp-config)#'}[s.mode]}
+function promptOf(d,s){const h=d.name;return{router:h+'(config-router)#',line:h+'(config-line)#',host:'C:\\Users\\'+(d.type==='server'?'Administrator':'staff')+'>',user:h+'>',priv:h+'#',config:h+'(config)#',if:h+(s.ifs.length>1?'(config-if-range)#':'(config-if)#'),vlan:h+'(config-vlan)#',pool:h+'(dhcp-config)#'}[s.mode]}
 const flag=k=>{S.flags[k]=true;NL.emit('flags')};
 
 /* ---------- interface name parsing ---------- */
@@ -60,6 +60,12 @@ add(EX,'show port-security interface <if>',(d,s,a,o)=>o(showPsIf(d,a[0])),'Port 
 add(EX,'show port-security address',(d,s,a,o)=>o(showPsAddr(d)),'Secure MAC addresses');
 add(EX,'show port-security',(d,s,a,o)=>{flag('cmd:'+d.name+':show port-security');o(showPs(d))},'Port security summary');
 add(EX,'show ip ssh',(d,s,a,o)=>o(d.rsa?`SSH Enabled - version 2.0\nAuthentication timeout: 120 secs; Authentication retries: 3\nVTY login: ${d.vty.login||'not set'} · transport input: ${d.vty.transport}`:'%SSH has not been enabled'),'SSH server status');
+add(EX,'show ip ospf neighbor',(d,s,a,o)=>{flag('cmd:'+d.name+':show ip ospf neighbor');if(!d.ospf)return o('% OSPF is not running');let t='Neighbor ID     Pri   State           Dead Time   Address         Interface\n';
+ for(const n of NL.nbrsOf(d))if(!n.bad)t+=pad(N(NL.rid(n.dev)),16)+pad('1',6)+pad('FULL/  -',16)+pad('00:00:3'+(5+((n.ip>>>0)%5)),12)+pad(N(n.ip),16)+n.ifc.name+'\n';o(t)},'OSPF neighbors');
+add(EX,'show ip ospf interface brief',(d,s,a,o)=>{if(!d.ospf)return o('% OSPF is not running');let t='Interface    PID   Area            IP Address/Mask    Cost  State Nbrs F/C\n';const nb=NL.nbrsOf(d);
+ for(const x of NL.ospfIfs(d))t+=pad(x.f.name,13)+pad(d.ospf.pid,6)+pad(x.area,16)+pad(N(x.f.ip)+'/'+mask2len(x.f.mask),19)+pad(x.f.ospfCost||1,6)+pad(x.passive?'DR':'P2P',6)+nb.filter(n=>!n.bad&&n.ifc===x.f).length+'/'+nb.filter(n=>!n.bad&&n.ifc===x.f).length+'\n';o(t)},'Interfaces running OSPF');
+add(EX,'show ip protocols',(d,s,a,o)=>{if(!d.ospf)return o('*** IP Routing is NSF aware ***\n(no routing protocol running)');const O=d.ospf;
+ o(`Routing Protocol is "ospf ${O.pid}"\n  Router ID ${N(NL.rid(d))}\n  Routing for Networks:\n${O.nets.map(x=>`    ${N(x.ip)} ${N(x.wc)} area ${x.area}`).join('\n')}\n  Passive Interface(s):\n${O.passive.map(p=>'    '+p).join('\n')||'    (none)'}\n  Distance: (default is 110)`)},'Routing protocols');
 add(EX,'show version',(d,s,a,o)=>o(`NetLab OS Software, ${d.model}\nUptime is ${Math.floor(S.now/60)} minutes\n${d.ifs.filter(f=>f.kind!=='wifi').length} interfaces\nConfiguration register is 0x2102`),'System version');
 add(PR,'copy running-config startup-config',(d,s,a,o)=>{d.startup=runConf(d);d.saved=true;o('Destination filename [startup-config]?\nBuilding configuration...\n[OK]')},'Save the configuration');
 add(PR,'write memory',(d,s,a,o)=>{d.startup=runConf(d);d.saved=true;o('Building configuration...\n[OK]')},'Save the configuration');
@@ -94,6 +100,18 @@ add('line','password <word>',(d,s,a)=>{if(s.line==='vty')d.vty.pass=a[0]},'Line 
 add('line','transport input <rest>',(d,s,a,o)=>{if(s.line!=='vty')return;const w=a[0].toLowerCase().split(/\s+/);if(w.some(x=>!/^(ssh|telnet|all|none)$/.test(x)))return o('% Use ssh, telnet, all or none');d.vty.transport=w.includes('all')||w.includes('ssh')&&w.includes('telnet')?'all':w[0];NL.emit('cfg',d)},'Which protocols may log in');
 add('line','exec-timeout <rest>',()=>{},'Idle timeout');
 add('line','logging synchronous',()=>{},'Keep log messages tidy');
+add(CF,'router ospf <n>',(d,s,a,o)=>{if(d.type!=='router'&&d.type!=='l3switch')return o('% OSPF needs a router or a Layer 3 switch');if(!d.ipRouting)return o('% IP routing not enabled');
+ if(!d.ospf)d.ospf={pid:a[0],rid:0,nets:[],passive:[],dio:false};else if(d.ospf.pid!==a[0])return o(`% OSPF process ${d.ospf.pid} is already running (one process in this lab)`);s.mode='router';NL.emit('cfg',d)},'Start OSPF');
+add(CF,'no router ospf <n>',(d)=>{d.ospf=null;NL.emit('cfg',d)},'Stop OSPF');
+add('router','network <ip> <ip> area <n>',(d,s,a)=>{if(!d.ospf.nets.some(x=>x.ip===a[0]&&x.wc===a[1]))d.ospf.nets.push({ip:a[0],wc:a[1],area:a[2]});else d.ospf.nets.find(x=>x.ip===a[0]&&x.wc===a[1]).area=a[2];NL.emit('cfg',d)},'Run OSPF on matching interfaces');
+add('router','no network <ip> <ip> area <n>',(d,s,a)=>{d.ospf.nets=d.ospf.nets.filter(x=>!(x.ip===a[0]&&x.wc===a[1]));NL.emit('cfg',d)},'Remove a network statement');
+add('router','router-id <ip>',(d,s,a,o)=>{d.ospf.rid=a[0];o('% OSPF: Reload or use "clear ip ospf process" command, for this to take effect')},'Fixed router ID');
+add('router','passive-interface <if>',(d,s,a)=>{if(!d.ospf.passive.includes(a[0].name))d.ospf.passive.push(a[0].name);NL.emit('cfg',d)},'Advertise but send no hellos');
+add('router','no passive-interface <if>',(d,s,a)=>{d.ospf.passive=d.ospf.passive.filter(n=>n!==a[0].name);NL.emit('cfg',d)},'Send hellos again');
+add('router','default-information originate',(d,s,a,o)=>{d.ospf.dio=true;if(!d.routes.some(r=>r.mask===0))o('% Note: no default route here yet, so nothing is advertised');NL.emit('cfg',d)},'Share this device\'s default route');
+add('router','no default-information originate',(d)=>{d.ospf.dio=false;NL.emit('cfg',d)},'Stop sharing the default route');
+add(IF,'ip ospf cost <n>',(d,s,a)=>each(s,f=>{f.ospfCost=a[0];NL.emit('cfg',d)}),'OSPF cost of this link');
+add(PR,'clear ip ospf process',(d,s,a,o)=>{o('Reset ALL OSPF processes? [no]: yes');d.nbrs=[];NL.ospfWatch()},'Restart OSPF');
 add(CF,'vlan <n>',(d,s,a,o)=>{if(!NL.isSwitchT(d.type))return o('% VLANs need a switch');if(a[0]<1||a[0]>4094)return o('% Bad VLAN id');if(!d.vlans.has(a[0]))d.vlans.set(a[0],'VLAN'+String(a[0]).padStart(4,'0'));s.vlan=a[0];s.mode='vlan';NL.emit('cfg',d)},'Create or edit a VLAN');
 add(CF,'no vlan <n>',(d,s,a,o)=>{if(a[0]===1)return o('%Default VLAN 1 may not be deleted.');d.vlans.delete(a[0]);NL.emit('cfg',d)},'Delete a VLAN');
 add(CF,'ip routing',(d,s,a,o)=>{if(d.type!=='l3switch'&&d.type!=='router')return o('% This switch cannot route (Layer 2 only)');d.ipRouting=true},'Enable IP routing');
@@ -110,10 +128,10 @@ add(CF,'no ip nat inside source list <n> interface <if> overload',(d)=>{d.nat.ov
 add(CF,'no ip nat inside source [rest]',(d)=>{d.nat.over=false;d.nat.list=null},'Remove PAT');
 add(CF,'access-list <n> <rest>',(d,s,a,o)=>aclAdd(d,a[0],a[1],o),'Add an access-list entry');
 add(CF,'no access-list <n>',(d,s,a)=>{delete d.acls[a[0]];NL.emit('cfg',d)},'Delete an access list');
-add(CF+' '+IF+' vlan pool line','do <rest>',(d,s,a,o)=>{const m=s.mode;s.mode='priv';const r=run(d,a[0],o,true,s);s.mode=m;return r},'Run an exec command');
-add(CF+' '+IF+' vlan pool line','end',(d,s)=>{s.mode='priv';s.ifs=[]},'Back to privileged mode');
+add(CF+' '+IF+' vlan pool line router','do <rest>',(d,s,a,o)=>{const m=s.mode;s.mode='priv';const r=run(d,a[0],o,true,s);s.mode=m;return r},'Run an exec command');
+add(CF+' '+IF+' vlan pool line router','end',(d,s)=>{s.mode='priv';s.ifs=[]},'Back to privileged mode');
 add(CF,'exit',(d,s)=>{s.mode='priv'},'Exit configuration mode');
-add(IF+' vlan pool line','exit',(d,s)=>{s.mode='config';s.ifs=[]},'Exit to global configuration');
+add(IF+' vlan pool line router','exit',(d,s)=>{s.mode='config';s.ifs=[]},'Exit to global configuration');
 /* interface */
 const each=(s,fn)=>{for(const f of s.ifs)fn(f)};
 const needL3=(f,o)=>{if(f.sw){o(`% ${f.name} is a switch port. Use "no switchport" first (L3 switch) or configure an SVI (interface vlan X).`);return false}return true};
@@ -177,10 +195,10 @@ function showIpBrief(d){let s='Interface              IP-Address      OK? Method
  const L=d.ifs.filter(f=>f.kind!=='wifi').concat([...d.svis.values()]);
  for(const f of L){const[a,b]=stat(f);s+=pad(f.name,23)+pad(f.ip?N(f.ip):'unassigned',16)+'YES '+pad(f.dhcpc?'DHCP':f.ip?'manual':'unset',7)+pad(a,22)+b+'\n'}return s}
 function showRoute(d){if(!d.ipRouting&&d.type!=='router')return 'Default gateway is '+(d.gw?N(d.gw):'not set')+'\n\nHost routing (no IP routing on this device)';
- let s='Codes: C - connected, S - static, * - candidate default\n\n';const rs=NL.routesOf(d);const def=rs.find(r=>r.mask===0);
+ let s='Codes: C - connected, S - static, O - OSPF, E2 - OSPF external type 2, * - candidate default\n\n';const rs=NL.routesOf(d);const def=rs.find(r=>r.mask===0);
  s+='Gateway of last resort is '+(def?N(def.via)+' to network 0.0.0.0':'not set')+'\n\n';
  rs.sort((a,b)=>a.net-b.net||b.mask-a.mask);
- for(const r of rs){const p=N(r.net)+'/'+mask2len(r.mask);s+=r.type==='C'?`C       ${p} is directly connected, ${r.ifc.name}\n`:`S${r.mask===0?'*':' '}      ${p} [1/0] via ${N(r.via)}\n`}return s}
+ for(const r of rs){const p=N(r.net)+'/'+mask2len(r.mask);s+=r.type==='C'?`C       ${p} is directly connected, ${r.ifc.name}\n`:r.type[0]==='O'?`${r.type==='O*E2'?'O*E2':'O   '}    ${p} [110/${r.cost}] via ${N(r.via)}, ${r.ifc?r.ifc.name:''}\n`:`S${r.mask===0?'*':' '}      ${p} [1/0] via ${N(r.via)}\n`}return s}
 function showArp(d){let s='Protocol  Address          Age (min)  Hardware Addr      Type   Interface\n';
  for(const f of NL.l3ifs(d))if(f.ip)s+='Internet  '+pad(N(f.ip),17)+pad('-',11)+pad(f.mac,19)+'ARPA   '+f.name+'\n';
  for(const[ip,e]of d.arp)s+='Internet  '+pad(N(ip),17)+pad(Math.floor((S.now-e.t)/60),11)+pad(e.mac,19)+'ARPA   '+e.ifc.name+'\n';return s}
@@ -226,6 +244,7 @@ function runConf(d){const L=['Building configuration...','','Current configurati
   if(f.helper)L.push(' ip helper-address '+N(f.helper));if(f.nat)L.push(' ip nat '+f.nat);if(f.aclIn)L.push(' ip access-group '+f.aclIn+' in');if(f.aclOut)L.push(' ip access-group '+f.aclOut+' out');
   if(!f.admin)L.push(' shutdown');L.push('!')}
  if(d.nat.over)L.push(`ip nat inside source list ${d.nat.list} interface ${d.nat.ifc} overload`);
+ if(d.ospf){const O=d.ospf;L.push('router ospf '+O.pid);if(O.rid)L.push(' router-id '+N(O.rid));for(const p of O.passive)L.push(' passive-interface '+p);for(const x of O.nets)L.push(` network ${N(x.ip)} ${N(x.wc)} area ${x.area}`);if(O.dio)L.push(' default-information originate');L.push('!')}
  for(const r of d.routes)L.push('ip route '+N(r.net)+' '+N(r.mask)+' '+N(r.via));
  if(d.type==='switch'&&d.gw)L.push('ip default-gateway '+N(d.gw));
  for(const n of Object.keys(d.acls))for(const r of d.acls[n])L.push(aclLine(n,r));

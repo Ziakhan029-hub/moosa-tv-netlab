@@ -7,15 +7,17 @@ A first-person 3D network simulator. Walk into an office and its server room, pl
 ## What's inside
 
 - **Devices:** ISP fiber terminal, firewall, router, Layer 3 core switch, two access switches (24 RJ45 + SFP fiber ports), DNS/DHCP server, web server, staff PCs, guest kiosk, printer, ceiling Wi-Fi access point and a laptop.
-- **Network engine:** Ethernet switching with MAC learning, VLANs and 802.1Q trunks, inter-VLAN routing, ARP, static routes, DHCP with relay, DNS, HTTP, ping and traceroute, NAT/PAT, access lists, a stateful firewall and Wi-Fi with a password.
+- **Network engine:** Ethernet switching with MAC learning, VLANs and 802.1Q trunks, inter-VLAN routing, ARP, static routes, DHCP with relay, DNS, HTTP, ping and traceroute, NAT/PAT, access lists, a stateful firewall, Wi-Fi with a password, OSPF (neighbors, area checks, default-route sharing), port security with sticky MACs and err-disable, SSH and Telnet with local users, and straight-through vs crossover wiring (auto-MDIX only on Gigabit ports).
 - **Two command lines:** a Cisco IOS-style CLI on routers and switches (`enable`, `conf t`, `show ip int brief`, `?` help, Tab completion) and a Windows-style prompt on PCs (`ipconfig /renew`, `ping`, `tracert`, `nslookup`, `curl`).
+- **Equipment bag (B):** hand, Cat6 straight-through, Cat6 crossover, fiber, console cable and a cable tester. Routers and switches have no screen: plug the console cable in, or SSH from a PC.
+- **XP and ranks:** each ticket is worth 100 XP. Hints come in levels and cost 10, 20, 30 XP from that reward. Ranks go from Intern to Network Architect.
 - **See the traffic:** packets move along the real cables in 3D, on a live logical map (M) and in a packet capture (P) with each layer decoded.
-- **8 tickets + free play:** cabling, CLI basics, VLANs, routing and NAT, DNS, Wi-Fi, ACL security and fiber trunks. Goals tick off as you meet them.
+- **12 tickets + free play:** cabling, CLI basics, VLANs, routing and NAT, DNS, Wi-Fi, ACL security, fiber trunks, port security, SSH, crossover links and OSPF. Goals tick off as you meet them.
 - **AI mentor (H):** a side chat that reads your live network and answers in English or Urdu. It needs Claude; on this GitHub Pages copy it falls back to built-in checks and hints.
 
 ## Controls
 
-`W A S D` walk · mouse look · click use · `E` open a device · `1–4` tools (hand, Cat6, fiber, tester) · `M` map · `P` packets · `H` mentor · `Esc` close
+`W A S D` walk · mouse look · click use · `E` open a device · `1–6` tools (hand, straight, crossover, fiber, console, tester) · `B` bag · `M` map · `P` packets · `H` mentor · `Esc` close
 
 An amber arrow at the top of the screen and a pin over the device show where the next step of the ticket happens. Turn it off in Settings.
 

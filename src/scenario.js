@@ -143,6 +143,14 @@ const MISSIONS=[
   ['Both Fa0/23 ports are trunks',()=>NL.ifByName(d('ASW1'),'Fa0/23').sw.mode==='trunk'&&NL.ifByName(d('ASW2'),'Fa0/23').sw.mode==='trunk'],
   ['RECEPTION renews and gets 10.0.10.x',()=>inNet('RECEPTION','10.0.10.')]],
  hints:['Switch to switch needs a crossover cable (3). A straight cable (2) plugs in but the link stays dark: try the tester (6).','On both switches: interface fa0/23 → switchport mode trunk','On RECEPTION: ipconfig /renew']},
+{id:'m12',title:'Routers that learn by themselves',lvl:'OSPF',who:'Network team',
+ story:'Every new VLAN means typing static routes on R1 and CORE by hand. Someone deleted them during a clean-up, so nothing reaches the Internet. Replace them with OSPF area 0 between R1 and CORE, and let R1 share its default route to the ISP.',
+ setup(){const r=d('R1');r.routes=r.routes.filter(x=>x.mask===0);const c=d('CORE');c.routes=[]},
+ goals:[['R1 and CORE become OSPF neighbors (FULL)',()=>F('ospf:R1>CORE')&&NL.nbrsOf(d('R1')).some(n=>!n.bad&&n.dev.id==='CORE')],
+  ['R1 learns the office VLANs from OSPF (10.0.10.0/24 is an O route)',()=>NL.routesOf(d('R1')).some(r=>r.type==='O'&&NL.n2ip(r.net)==='10.0.10.0')],
+  ['CORE learns a default route from OSPF (O*E2)',()=>NL.routesOf(d('CORE')).some(r=>r.type==='O*E2')],
+  ['STAFF-PC1 opens http://example.com',()=>F('http:STAFF-PC1:example.com')]],
+ hints:['On R1: router ospf 1 → network 10.0.0.0 0.0.0.3 area 0 → default-information originate','On CORE: router ospf 1 → network 10.0.0.0 0.255.255.255 area 0 → passive-interface vlan 10 (and 20, 99: no routers live there)','"show ip ospf neighbor" should say FULL. "show ip route" marks learned routes with O.']},
 {id:'sandbox',title:'Free play',lvl:'Sandbox',who:'You',story:'The whole office network works. Break it, rebuild it, trace packets, try your own designs.',setup(){},goals:[],hints:['Try: traceroute 8.8.8.8 from a staff PC, then watch the packets in the map view (M).']}
 ];
 // Guide arrow: which device each goal happens at. A function gets {carry:'DEVICE the held cable starts at'}.
@@ -150,7 +158,7 @@ const GO={m1:[c=>c.carry==='RECEPTION'?'ASW2':'RECEPTION','RECEPTION','RECEPTION
  m2:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m3:['ASW1','ASW1','GUEST-KIOSK','GUEST-KIOSK'],m4:['R1','R1','R1','STAFF-PC1'],
  m5:['STAFF-PC2','SRV-DNS','STAFF-PC2'],m6:['AP1','LAPTOP','LAPTOP'],m7:['CORE','CORE','CORE','GUEST-KIOSK'],
  m8:[c=>c.carry==='CORE'?'ASW2':'CORE','ASW2','RECEPTION','RECEPTION'],
- m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],
+ m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],m12:['R1','R1','CORE','STAFF-PC1'],
  m11:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW2','RECEPTION']};
 // a port-security violation means the kiosk must prove it works again afterwards
 NL.on(t=>{if(t==='psviol')delete NL.S.flags['http:GUEST-KIOSK:example.com']});
