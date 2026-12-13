@@ -44,7 +44,7 @@ add(PR,'configure terminal',(d,s,a,o)=>{s.mode='config';o('Enter configuration c
 add(EX,'ping <rest>',(d,s,a,o)=>iosPing(d,a[0],o),'Send echo messages');
 add(EX,'traceroute <rest>',(d,s,a,o)=>iosTrace(d,a[0],o),'Trace route to destination');
 add(EX,'show ip interface brief',(d,s,a,o)=>{flag('cmd:'+d.name+':show ip interface brief');o(showIpBrief(d))},'Brief summary of IP status');
-add(EX,'show running-config',(d,s,a,o)=>o(runConf(d)),'Current operating configuration');
+add(EX,'show running-config',(d,s,a,o)=>{flag('cmd:'+d.name+':show run');o(runConf(d))},'Current operating configuration');
 add(EX,'show startup-config',(d,s,a,o)=>o(d.startup||'startup-config is not present'),'Contents of startup configuration');
 add(EX,'show ip route',(d,s,a,o)=>o(showRoute(d)),'IP routing table');
 add(EX,'show ip arp',(d,s,a,o)=>o(showArp(d)),'IP ARP table');
@@ -58,7 +58,9 @@ add(EX,'show interfaces <if>',(d,s,a,o)=>o(showIf(d,a[0])),'Interface details');
 add(EX,'show ip dhcp binding',(d,s,a,o)=>o(showBind(d)),'DHCP address bindings');
 add(EX,'show ip nat translations',(d,s,a,o)=>o(showNat(d)),'NAT translation table');
 add(EX,'show access-lists',(d,s,a,o)=>o(showAcl(d)),'Access lists');
-add(EX,'show cdp neighbors',(d,s,a,o)=>o(showCdp(d)),'Directly connected neighbours');
+add(EX,'show cdp neighbors',(d,s,a,o)=>{flag('cmd:'+d.name+':show cdp neighbors');o(d.noCdp?'% CDP is not enabled':showCdp(d))},'Directly connected neighbours');
+add(EX,'show lldp neighbors',(d,s,a,o)=>{if(!d.lldp)return o('% LLDP is not enabled');flag('lldp:'+d.name);o(showLldp(d))},'LLDP neighbours (any vendor)');
+add(EX,'show login',(d,s,a,o)=>(flag('cmd:'+d.name+':show login'),o(d.block?`     A login delay of 1 seconds is applied.\n     All successful login is logged.\n\n     Router enabled to watch for login Attacks.\n     If more than ${d.block.tries} login failures occur in ${d.block.within} seconds or less,\n     logins will be disabled for ${d.block.secs} seconds.\n\n     Router presently in ${d.quiet&&NL.S.now<d.quiet?'Quiet-Mode. Will remain in Quiet-Mode for '+Math.ceil(d.quiet-NL.S.now)+' seconds.':'Normal-Mode.'}\n     Total login failures: ${(d.lfail||[]).length}`:'     No login delay has been applied.\n     No Quiet-Mode access list has been configured.\n\n     Router NOT enabled to watch for login Attacks')),'Login protection status');
 add(EX,'show port-security interface <if>',(d,s,a,o)=>o(showPsIf(d,a[0])),'Port security on one port');
 add(EX,'show port-security address',(d,s,a,o)=>o(showPsAddr(d)),'Secure MAC addresses');
 add(EX,'show port-security',(d,s,a,o)=>{flag('cmd:'+d.name+':show port-security');o(showPs(d))},'Port security summary');
@@ -101,12 +103,31 @@ add(CF,'enable password <word>',(d,s,a)=>{d.enSecret=a[0]},'Password for enable'
 add(CF,'no enable secret',(d)=>{d.enSecret=''},'Remove the enable password');
 add(CF,'line vty <n> <n>',(d,s,a,o)=>{if(d.type!=='switch'&&d.type!=='l3switch'&&d.type!=='router')return o('% No VTY lines on this device');s.line='vty';s.mode='line'},'Remote login lines (SSH/Telnet)');
 add(CF,'line console <n>',(d,s)=>{s.line='con';s.mode='line'},'The console port');
+add('line','line console <n>',(d,s)=>{s.line='con'},'Switch to the console line');add('line','line vty <n> <n>',(d,s)=>{s.line='vty'},'Switch to the VTY lines');
 add('line','login local',(d,s)=>{if(s.line==='vty'){d.vty.login='local';NL.emit('cfg',d)}},'Check usernames and secrets from this device');
 add('line','login',(d,s,a,o)=>{if(s.line==='vty'){if(!d.vty.pass)o('% Login disabled on line, until \'password\' is set');d.vty.login='line'}},'Check the line password');
 add('line','no login',(d,s)=>{if(s.line==='vty')d.vty.login=null},'No login check');
 add('line','password <word>',(d,s,a)=>{if(s.line==='vty')d.vty.pass=a[0]},'Line password');
 add('line','transport input <rest>',(d,s,a,o)=>{if(s.line!=='vty')return;const w=a[0].toLowerCase().split(/\s+/);if(w.some(x=>!/^(ssh|telnet|all|none)$/.test(x)))return o('% Use ssh, telnet, all or none');d.vty.transport=w.includes('all')||w.includes('ssh')&&w.includes('telnet')?'all':w[0];NL.emit('cfg',d)},'Which protocols may log in');
-add('line','exec-timeout <rest>',()=>{},'Idle timeout');
+add('line','exec-timeout <rest>',(d,s,a,o)=>{const w=a[0].split(/\s+/).map(Number);if(w.some(isNaN)||w[0]>35791)return o('% Usage: exec-timeout <minutes> [seconds]');d.execTO=d.execTO||{};d.execTO[s.line]={m:w[0],s:w[1]||0};NL.emit('cfg',d)},'Log out an idle session after this many minutes');
+add('line','no exec-timeout',(d,s)=>{d.execTO=d.execTO||{};delete d.execTO[s.line];NL.emit('cfg',d)},'Default timeout (10 minutes)');
+add(CF,'banner motd <rest>',(d,s,a,o)=>{let t=a[0].trim();const c=t[0];if(c&&t.length>1&&t.endsWith(c)&&!/[A-Za-z0-9]/.test(c))t=t.slice(1,-1);else if(/^[A-Za-z0-9]/.test(c))return o('% Put the text between delimiter characters, for example: banner motd #Authorised users only#');d.banner=t.trim();NL.emit('cfg',d)},'Message shown before login');
+add(CF,'no banner motd',(d)=>{d.banner='';NL.emit('cfg',d)},'Remove the login banner');
+add(CF,'service password-encryption',(d)=>{d.pwEnc=true;NL.emit('cfg',d)},'Hide plain-text passwords in the config (type 7)');
+add(CF,'no service password-encryption',(d)=>{d.pwEnc=false;NL.emit('cfg',d)},'Show plain-text passwords');
+add(CF,'no ip domain-lookup',(d)=>{d.noLookup=true;NL.emit('cfg',d)},'Do not treat typos as host names');
+add(CF,'ip domain-lookup',(d)=>{d.noLookup=false;NL.emit('cfg',d)},'Treat unknown words as host names');
+add(CF,'security passwords min-length <n>',(d,s,a,o)=>{if(a[0]<1||a[0]>16)return o('% Length 1-16');d.pwMin=a[0];NL.emit('cfg',d)},'Shortest password allowed');
+add(CF,'login block-for <n> attempts <n> within <n>',(d,s,a,o)=>{d.block={secs:a[0],tries:a[1],within:a[2]};d.lfail=[];d.quiet=0;NL.emit('cfg',d)},'Stop all logins for a while after repeated failures');
+add(CF,'no login block-for',(d)=>{d.block=null;d.quiet=0;NL.emit('cfg',d)},'Turn off login blocking');
+add(CF,'ip http secure-server',(d)=>{d.https=true;NL.emit('cfg',d)},'HTTPS server (needed for RESTCONF)');add(CF,'no ip http secure-server',(d)=>{d.https=false;NL.emit('cfg',d)},'Turn off the HTTPS server');
+add(CF,'ip http authentication local',(d)=>{d.httpAuth='local'},'Check web logins against local usernames');
+add(CF,'restconf',(d,s,a,o)=>{d.restconf=true;if(!d.https)o('% RESTCONF is on, but it needs the HTTPS server too: ip http secure-server');NL.emit('cfg',d)},'Serve the YANG data model over HTTPS');add(CF,'no restconf',(d)=>{d.restconf=false;NL.emit('cfg',d)},'Turn off RESTCONF');
+add(EX,'show platform software yang-management process',(d,s,a,o)=>o(`confd            : ${d.restconf?'Running':'Not Running'}\nnesd             : ${d.restconf?'Running':'Not Running'}\nnginx            : ${d.restconf&&d.https?'Running':'Not Running'}\nrestconf         : ${d.restconf?'Running':'Not Running'}`),'Is RESTCONF running?');
+add(CF,'lldp run',(d)=>{d.lldp=true;NL.emit('cfg',d)},'Turn on LLDP (open standard neighbour discovery)');
+add(CF,'no lldp run',(d)=>{d.lldp=false;NL.emit('cfg',d)},'Turn off LLDP');
+add(CF,'no cdp run',(d)=>{d.noCdp=true;NL.emit('cfg',d)},'Turn off CDP');
+add(CF,'cdp run',(d)=>{d.noCdp=false;NL.emit('cfg',d)},'Turn on CDP');
 add('line','logging synchronous',()=>{},'Keep log messages tidy');
 add(CF,'router ospf <n>',(d,s,a,o)=>{if(d.type!=='router'&&d.type!=='l3switch')return o('% OSPF needs a router or a Layer 3 switch');if(!d.ipRouting)return o('% IP routing not enabled');
  if(!d.ospf)d.ospf={pid:a[0],rid:0,nets:[],passive:[],dio:false};else if(d.ospf.pid!==a[0])return o(`% OSPF process ${d.ospf.pid} is already running (one process in this lab)`);s.mode='router';NL.emit('cfg',d)},'Start OSPF');
@@ -343,10 +364,13 @@ function showEc(d){const G=new Map();for(const f of d.ifs)if(f.ec){if(!G.has(f.e
 function showBind(d){let s='IP address       Client-ID/Hardware address  Lease expiration  Type\n';for(const p of d.pools)for(const[m,ip]of Object.entries(p.leases||{}))s+=pad(N(ip),17)+pad(m,28)+pad('1 day',18)+'Automatic\n';return s}
 function showNat(d){let s='Pro  Inside global         Inside local          Outside global\n';for(const z of d.nat.statics)s+=pad(z.proto||'---',5)+pad(N(z.g)+(z.proto?':'+z.gport:''),22)+pad(N(z.in)+(z.proto?':'+z.inPort:''),22)+'---\n';for(const[k,e]of d.nat.table)s+=pad(e.proto,5)+pad(N(e.pub)+':'+k.slice(1),22)+pad(N(e.ip)+':'+(e.port||e.id),22)+N(e.dst)+'\n';return d.nat.table.size||d.nat.statics.length?s:s+'(empty: no traffic has been translated yet)'}
 function showAcl(d){const ks=Object.keys(d.acls);if(!ks.length)return 'No access lists configured.';let s='';for(const n of ks){const T=d.acls[n].type||(+n<100?'standard':'extended');s+=`${T==='standard'?'Standard':'Extended'} IP access list ${n}\n`;d.acls[n].forEach((r,i)=>{s+=`    ${(i+1)*10} ${aclLine(n,r).replace(/^access-list \S+ /,'')}${r.hits?` (${r.hits} matches)`:''}\n`})}return s}
+function showLldp(d){let s='Capability codes: (R) Router, (B) Bridge, (S) Station\n\nDevice ID           Local Intf     Hold-time  Capability      Port ID\n';let n=0;for(const f of d.ifs){const p=NL.peer(f);if(!p||!NL.linkUp(f)||!p.dev.lldp)continue;n++;const cap=p.dev.type==='router'?'R':NL.isSwitchT(p.dev.type)?'B':p.dev.type==='l3switch'?'B,R':'S';s+=pad(p.dev.name,20)+pad(f.name,15)+pad('120',11)+pad(cap,16)+p.name+'\n'}return s+`\nTotal entries displayed: ${n}`}
 function showCdp(d){let s='Device ID        Local Intrfce     Platform           Port ID\n';for(const f of d.ifs){const p=NL.peer(f);if(!p||!NL.linkUp(f))continue;s+=pad(p.dev.name,17)+pad(f.name,18)+pad(p.dev.model.split(' ')[0],19)+p.name+'\n'}return s}
+const t7=p=>{const k='dsfd;kfoA,.iyewrkldJKD';let o='08';for(let i=0;i<p.length;i++)o+=(p.charCodeAt(i)^k.charCodeAt((8+i)%k.length)).toString(16).padStart(2,'0').toUpperCase();return o};
 function runConf(d){const L=['Building configuration...','','Current configuration:','!','hostname '+d.name,'!'];
+ if(d.pwEnc)L.splice(4,0,'service password-encryption');if(d.https)L.push('ip http secure-server');if(d.httpAuth)L.push('ip http authentication local');if(d.restconf)L.push('restconf');if(d.noLookup)L.push('no ip domain-lookup');if(d.pwMin)L.push('security passwords min-length '+d.pwMin);if(d.block)L.push(`login block-for ${d.block.secs} attempts ${d.block.tries} within ${d.block.within}`);if(d.lldp)L.push('lldp run');if(d.noCdp)L.push('no cdp run');
  if(d.enSecret)L.push('enable secret 5 $1$mERr$'+btoa(d.enSecret).replace(/=/g,'').slice(0,18),'!');
- for(const[u,x]of Object.entries(d.users||{}))L.push(`username ${u}${x.priv>1?' privilege '+x.priv:''} ${x.plain?'password 0 '+x.secret:'secret 5 $1$'+btoa(x.secret).replace(/=/g,'').slice(0,16)}`);
+ for(const[u,x]of Object.entries(d.users||{}))L.push(`username ${u}${x.priv>1?' privilege '+x.priv:''} ${x.plain?(d.pwEnc?'password 7 '+t7(x.secret):'password 0 '+x.secret):'secret 5 $1$'+btoa(x.secret).replace(/=/g,'').slice(0,16)}`);
  if(d.domain)L.push('ip domain-name '+d.domain);if(d.rsa)L.push('ip ssh version 2');if(d.domain||d.rsa||Object.keys(d.users||{}).length)L.push('!');
  if(d.type==='l3switch'&&d.ipRouting)L.push('ip routing','!');
  if(d.v6route)L.push('ipv6 unicast-routing','!');
@@ -374,7 +398,7 @@ function runConf(d){const L=['Building configuration...','','Current configurati
  for(const r of d.r6)L.push('ipv6 route '+U6(r.p)+'/'+r.len+(r.ifName?' '+r.ifName:'')+(r.via!==undefined?' '+U6(r.via):''));
  if(d.type==='switch'&&d.gw)L.push('ip default-gateway '+N(d.gw));
  for(const n of Object.keys(d.acls)){const A=d.acls[n];if(A.type){L.push(`ip access-list ${A.type} ${n}`);for(const r of A)L.push(aclLine(n,r).replace(/^access-list \S+ /,' '))}else for(const r of A)L.push(aclLine(n,r))}
- if(d.type==='switch'||d.type==='l3switch'||d.type==='router'){const V=d.vty;L.push('!','line con 0',' logging synchronous','line vty 0 4');if(V.pass)L.push(' password '+V.pass);if(V.acl)L.push(' access-class '+V.acl+' in');L.push(V.login==='local'?' login local':V.login?' login':' no login');if(V.transport!=='all')L.push(' transport input '+V.transport)}
+ if(d.type==='switch'||d.type==='l3switch'||d.type==='router'){const V=d.vty;const TO=d.execTO||{},eto=k=>TO[k]?[` exec-timeout ${TO[k].m} ${TO[k].s}`]:[];if(d.banner)L.push(`banner motd ^C${d.banner}^C`);L.push('!','line con 0',...eto('con'),' logging synchronous','line vty 0 4',...eto('vty'));if(V.pass)L.push(d.pwEnc?' password 7 '+t7(V.pass):' password '+V.pass);if(V.acl)L.push(' access-class '+V.acl+' in');L.push(V.login==='local'?' login local':V.login?' login':' no login');if(V.transport!=='all')L.push(' transport input '+V.transport)}
  L.push('!','end');return L.join('\n')}
 
 /* ---------- ping / traceroute ---------- */
@@ -438,6 +462,12 @@ async function hostCmd(d,line,o){const t=line.trim().split(/\s+/);const c=(t[0]|
   const r=await NL.resolve(d,t[1]);if(r.err){flag('nslookup-fail');return o(r.err==='nx'?`*** ${N(d.dns)} can't find ${t[1]}: Non-existent domain`:'DNS request timed out.\n    timeout was 2 seconds.')}
   return o(`Name:    ${t[1]}\nAddress:  ${N(r.ip)}`)}
  if(c==='arp'){flagCmd();if(/^-d$/i.test(t[1]||'')){d.arp.clear();return o('')}if(!d.arp.size)return o('No ARP Entries Found.');let s=`\nInterface: ${N(f.ip)} --- 0x${f.name==='wlan0'?'c':'b'}\n  Internet Address      Physical Address      Type\n`;for(const[ip,e]of d.arp)s+='  '+pad(N(ip),22)+pad(e.mac.replace(/:/g,'-'),22)+'dynamic\n';return o(s)}
+ if(c==='curl'&&(/\s-(k|u|X|d|H|-data|-insecure|-user|-request|-header)\b/.test(' '+line)||/https:\/\//i.test(line))){const T=[];line.replace(/'([^']*)'|"((?:[^"\\]|\\.)*)"|(\S+)/g,(m0,a1,a2,a3)=>{T.push(a1!==undefined?a1:a2!==undefined?a2.replace(/\\"/g,'"'):a3)});
+  const O={method:'GET'};let url='',k=false;for(let i=1;i<T.length;i++){const x=T[i];if(x==='-k'||x==='--insecure')k=true;else if(x==='-u'||x==='--user')O.auth=T[++i];else if(x==='-X'||x==='--request')O.method=T[++i];else if(x==='-H'||x==='--header')i++;else if(x==='-d'||x==='--data'||x==='--data-raw'){O.body=T[++i];if(O.method==='GET')O.method='POST'}else if(x==='-i'||x==='-s'||x==='-v'){}else url=x}
+  if(!url)return o('curl: no URL specified');if(/^https:/i.test(url)&&!k)return o('curl: (60) SSL certificate problem: self-signed certificate\nThe device uses a self-signed certificate. In a lab, add -k to skip the check.');
+  const r=await NL.http(d,url,O);if(r.err)return o(r.err==='refused'?`curl: (7) Failed to connect to ${url.split('/')[2]} port ${/^https/i.test(url)?443:80}: Connection refused`:r.err==='timeout'?'curl: (28) Connection timed out':`curl: (6) Could not resolve host or no route (${r.err})`);
+  if(r.json!==undefined)return o(`HTTP/1.1 ${r.status} ${({200:'OK',204:'No Content',400:'Bad Request',401:'Unauthorized',403:'Forbidden',404:'Not Found',405:'Method Not Allowed'})[r.status]||''}\nContent-Type: application/yang-data+json\n`+(r.json===null?'':'\n'+JSON.stringify(r.json,null,2)));
+  return o(`HTTP/1.1 ${r.status||200}\n\n<html><title>${r.title}</title><body>${r.body}</body></html>`)}
  if(c==='curl'||c==='start'){if(!t[1])return o('Usage: curl <url>');const r=await NL.http(d,t[1]);if(r.ok&&r.app){const A=r.app;return o(A.kind==='login'?(A.ok?`HTTP ${r.status}: signed in as ${A.as} (${A.role})`:`HTTP ${r.status}: sign-in page`+(A.user!==undefined?' - wrong username or password':''))+(A.sql?'\n<!-- debug SQL: '+A.sql+' -->':'')+(A.err?'\n'+A.err:''):A.kind==='search'?`<h2>Results for ${A.encoded?A.q.replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])):A.q}</h2>\n`+A.hits.map(h=>'<li>'+h+'</li>').join('\n'):`<html><title>${r.title}</title><body>${r.body}</body></html>`)}if(r.err)return o(`curl: (${r.err==='nx'?6:7}) ${r.err==='nx'?'Could not resolve host':r.err==='refused'?'Connection refused':r.err==='nodns'?'No DNS server set':'Failed to connect: timed out'}`);
   return o(`<html><title>${r.title}</title>\n<body>${r.body}</body></html>`)}
  return o(`'${t[0]}' is not recognized as an internal or external command. Type help.`)}
@@ -450,12 +480,12 @@ async function vtyCmd(d,kind,args,o){const s=sess(d);let user='',host='';
  const r=await NL.vtyOpen(d,ip,kind);
  if(r.err)return o(kind==='ssh'?`ssh: connect to host ${host} port ${port}: ${r.err==='noroute'?'Network is unreachable':'Connection timed out'}`:`Could not open connection to the host, on port ${port}: Connect failed`);
  if(!r.ok){flag('vtyfail:'+d.name+':'+kind);const M={refused:kind==='ssh'?'Connection refused':'Connect failed: connection refused',nokeys:'Connection refused (the device has no RSA keys yet, so its SSH server is off)',
-   nologin:'Connection closed by remote host (its VTY lines need "login local" for SSH)',nousers:'Permission denied (the device has no local usernames)',acl:'Connection refused (an access-class on its VTY lines does not allow your address)',nopass:'Password required, but none set'};
+   nologin:'Connection closed by remote host (its VTY lines need "login local" for SSH)',nousers:'Permission denied (the device has no local usernames)',acl:'Connection refused (an access-class on its VTY lines does not allow your address)',nopass:'Password required, but none set',quiet:'Connection refused (the device is in Quiet-Mode after too many failed logins)'};
   return o(kind==='ssh'?`ssh: connect to host ${host} port ${port}: ${M[r.why]||'Connection refused'}`:`\n${M[r.why]||'Connection refused'}\n\nConnection to host lost.`)}
  const t=r.dev;if(!t)return o('Connection closed.');
  const open=u=>{s.remote={dev:t,ip:host,kind,s:{mode:u&&u.priv>=15?'priv':'user',ifs:[],pool:null,vlan:null,hist:[],busy:false,vty:true}};flag(kind+':'+d.id+'>'+t.id);
-  o(`\n${kind==='ssh'?'Encrypted (SSH 2.0) session':'Telnet session (sent in clear text)'} to ${t.name}. Type exit to disconnect.\n`)};
- const pw=(who,ok)=>{s.await={prompt:who,secret:true,fn:(l,o)=>{if(ok(l))return;o(kind==='ssh'?'Permission denied, please try again.':'% Login invalid')}}};
+  o(`\n${kind==='ssh'?'Encrypted (SSH 2.0) session':'Telnet session (sent in clear text)'} to ${t.name}. Type exit to disconnect.\n`+(t.banner?'\n'+t.banner+'\n':''))};
+ const pw=(who,ok)=>{s.await={prompt:who,secret:true,fn:(l,o)=>{if(ok(l))return;NL.loginFail(t,{src:(d.ifs.find(x=>x.ip)||{ip:0}).ip});o(kind==='ssh'?'Permission denied, please try again.':'% Login invalid')}}};
  if(r.login==='local'){if(kind==='ssh')return pw(`${user}@${host}'s password: `,l=>{const u=t.users[user];if(u&&u.secret===l){open(u);return true}});
   s.await={prompt:'Username: ',fn:(u1,o)=>{user=u1;pw('Password: ',l=>{const u=t.users[user];if(u&&u.secret===l){open(u);return true}})}};return}
  if(r.login==='line')return pw('Password: ',l=>{if(l===t.vty.pass){open(null);return true}});
@@ -474,6 +504,7 @@ function run(d,line,o,inner,so){let s=so;if(!s){const A=act(d);if(A.s.await){con
  for(const c of cands){const r=match(c,toks,d);if(r.args){d.saved=false;return c.fn(d,s,r.args,o)}if(r.inc&&r.fail>=toks.length)inc=true;if(r.fail>best)best=r.fail}
  if(s.mode==='priv'||s.mode==='user'){const w=toks[0].toLowerCase();if(s.mode==='user'&&['configure','show','copy','write'].some(k=>k.startsWith(w))&&w.length>1){if(w.startsWith('sh')||w.startsWith('show')){}else return o('% Use "enable" first to reach privileged mode (#).')}}
  if(inc)return o('% Incomplete command.');
+ if((s.mode==='user'||s.mode==='priv')&&toks.length===1&&best<=0&&!d.noLookup&&/^[a-z][\w-]*$/i.test(toks[0])){flag('lookup:'+d.name);return o(`Translating "${toks[0]}"...domain server (255.255.255.255)\n% Bad IP address or host name\n% Unknown command or computer name, or unable to find computer address\n(this took 30 seconds on a real device: "no ip domain-lookup" stops it)`)}
  const pos=toks.slice(0,Math.max(0,best)).join(' ').length+(best>0?1:0);
  return o(' '.repeat(promptOf(d,s).length+pos)+'^\n% Invalid input detected at \'^\' marker.')}
 function help(d,line,s){s=s||sess(d);const toks=line.trim().replace(/\?$/,'').split(/\s+/).filter(Boolean);const partial=!/\s\?$/.test(line)&&!/^\?$/.test(line.trim());

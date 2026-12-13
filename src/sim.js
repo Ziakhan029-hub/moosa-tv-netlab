@@ -237,6 +237,27 @@ function webApp(d,p){const w=d.svc.web,A=w.app,path=p.http.path||'/',route=path.
   emit('flags');const m=t.match(/<\s*script[^>]*>([\s\S]*?)<\s*\/\s*script\s*>/i)||t.match(/on\w+\s*=\s*["']?([^"'>]+)/i)||t.match(/javascript:([^"'>\s]+)/i);
   return{status:200,title:'Staff portal: search',body:'',app:{kind:'search',q:t,hits,ran:bad&&!A.patched.xss?(m?m[1]:t):null,encoded:bad&&A.patched.xss}}}
  return{status:404,title:'404 Not Found',body:`The page ${route} does not exist on this server.`,app:null}}
+function loginFail(d,p){if(!d.block)return;d.lfail=(d.lfail||[]).filter(t=>S.now-t<d.block.within);d.lfail.push(S.now);if(d.lfail.length>=d.block.tries&&!(d.quiet>S.now)){d.quiet=S.now+d.block.secs;d.lfail=[];S.flags['quiet:'+d.name]=true;log(d,null,'drop',`%SEC_LOGIN-1-QUIET_MODE_ON: Still timeleft for watching failures is ${d.block.within} secs, [user: ] [Source: ${n2ip(p.src)}] [localport: 22] [Reason: Login Authentication Failed] [ACL: sl_def_acl] at ${clockStr(d)}`,null,true);emit('cfg',d)}}
+/* ---------- RESTCONF (YANG data over HTTPS) ---------- */
+const longIf=n=>n.replace(/^Gi(?=\d)/,'GigabitEthernet').replace(/^Fa(?=\d)/,'FastEthernet');
+function ifJson(f){const o={name:longIf(f.name),description:f.desc||'',type:'iana-if-type:ethernetCsmacd',enabled:!!f.admin};if(f.ip)o['ietf-ip:ipv4']={address:[{ip:n2ip(f.ip),netmask:n2ip(f.mask)}]};return o}
+function restconf(d,p){const H=p.http,m=H.method||'GET',path=decodeURIComponent((H.path||'/').split('?')[0]).replace(/\/+$/,'');const from=n2ip(p.src);
+ if(!path.startsWith('/restconf'))return{status:404,json:{errors:{error:[{'error-tag':'invalid-value','error-message':'Only /restconf/ is served on this port'}]}}};
+ if(!d.restconf)return{status:404,json:{errors:{error:[{'error-tag':'invalid-value','error-message':'RESTCONF is not enabled (config: restconf)'}]}}};
+ const[u,pw]=String(H.auth||'').split(':');const U=d.users[u];if(!U||U.secret!==pw){log(d,null,'drop',`%RESTCONF-4-AUTH: failed login for '${u||''}' from ${from}`,null,true);return{status:401,json:{errors:{error:[{'error-tag':'access-denied','error-message':'Unauthorized: use a local user with privilege 15'}]}}}}
+ if(U.priv<15)return{status:403,json:{errors:{error:[{'error-tag':'access-denied','error-message':`User ${u} has privilege ${U.priv}; RESTCONF needs privilege 15`}]}}};
+ const ok=(j,st)=>{S.flags['rest:'+m+':'+d.name]=true;emit('flags');return{status:st||200,json:j}};
+ if(path==='/restconf'||path==='/restconf/data')return ok({'ietf-restconf:data':{'ietf-interfaces:interfaces':'…','Cisco-IOS-XE-native:native':'…'}});
+ if(path==='/restconf/data/Cisco-IOS-XE-native:native/hostname'){if(m==='GET')return ok({'Cisco-IOS-XE-native:hostname':d.name});
+  if(m==='PATCH'||m==='PUT'){let b;try{b=JSON.parse(H.body||'')}catch(e){return{status:400,json:{errors:{error:[{'error-tag':'malformed-message','error-message':'The body is not valid JSON'}]}}}}const v=b['Cisco-IOS-XE-native:hostname']||b.hostname;if(!v||!/^[A-Za-z][\w-]{0,62}$/.test(v))return{status:400,json:{errors:{error:[{'error-tag':'invalid-value','error-message':'hostname must start with a letter'}]}}};d.name=v;emit('rename',d);log(d,null,'link',`%DMI-5-CONFIG_I: hostname changed to ${v} by RESTCONF from ${from}`);return ok(null,204)}}
+ if(path==='/restconf/data/ietf-interfaces:interfaces'&&m==='GET')return ok({'ietf-interfaces:interfaces':{interface:d.ifs.filter(f=>f.kind!=='wifi').map(ifJson)}});
+ const mm=path.match(/^\/restconf\/data\/ietf-interfaces:interfaces\/interface=(.+)$/);
+ if(mm){const f=d.ifs.find(x=>longIf(x.name).toLowerCase()===mm[1].toLowerCase()||x.name.toLowerCase()===mm[1].toLowerCase());if(!f)return{status:404,json:{errors:{error:[{'error-tag':'invalid-value','error-message':`No interface ${mm[1]}`}]}}};
+  if(m==='GET')return ok({'ietf-interfaces:interface':ifJson(f)});
+  if(m==='PATCH'||m==='PUT'){let b;try{b=JSON.parse(H.body||'')}catch(e){return{status:400,json:{errors:{error:[{'error-tag':'malformed-message','error-message':'The body is not valid JSON'}]}}}}const x=b['ietf-interfaces:interface']||b;
+   if(x.description!==undefined)f.desc=String(x.description).slice(0,200);if(x.enabled!==undefined){f.admin=!!x.enabled;onLinkChange(f)}log(d,null,'link',`%DMI-5-CONFIG_I: ${f.name} changed by RESTCONF from ${from}`);emit('cfg',d);return ok(null,204)}
+  return{status:405,json:{errors:{error:[{'error-tag':'operation-not-supported','error-message':`${m} is not supported here`}]}}}}
+ return{status:404,json:{errors:{error:[{'error-tag':'invalid-value','error-message':'Uri path not found'}]}}}}
 function psCheck(d,f,fr){const P=f.ps;if(P.macs.some(m=>m.mac===fr.src))return true;
  if(P.macs.length<P.max){P.macs.push({mac:fr.src,sticky:P.sticky});log(d,f,'link',`Port security on ${f.name} learned ${fr.src}${P.sticky?' (sticky)':''}`);emit('cfg',d);return true}
  P.count++;P.last=fr.src;S.flags['psviol:'+d.name+':'+f.name]=true;
@@ -441,15 +462,16 @@ function local(d,f,p){
  if(p.dns){if(p.dns.qr){wake('dns'+p.dns.id,p.dns);return}
   if(d.svc.dns&&d.svc.dns.on)return dnsServe(d,p);return rst(d,p)}
  if(p.vty){if(p.vty.ans){wake('vty'+p.vty.id,p.vty);return}
-  const V=d.vty,k=p.vty.kind,tr=V.transport,can=d.type==='switch'||d.type==='router'||d.type==='l3switch';let why='';
+  const V=d.vty,k=p.vty.kind,tr=V.transport,can=d.type==='switch'||d.type==='router'||d.type==='l3switch';let why='';if(d.quiet&&S.now<d.quiet){if(p.atk)return;ipOut(d,{src:p.dst,dst:p.src,ttl:64,sport:p.dport,dport:p.sport,vty:{id:p.vty.id,kind:k,ans:1,ok:false,why:'quiet'},reply:true});return}
   if(!can)why='refused';else if(tr==='none'||tr!=='all'&&tr!==k)why='refused';else if(k==='ssh'&&!d.rsa)why='nokeys';else if(k==='ssh'&&V.login!=='local')why='nologin';
   else if(V.acl&&!aclOk(d,V.acl,p))why='acl';else if(k==='telnet'&&!V.login)why='nopass';else if(V.login==='local'&&!Object.keys(d.users).length)why='nousers';
   if(p.atk){if(why==='acl')log(d,null,'drop',`%SEC_LOGIN-4-ACCESS_DENIED: ${k.toUpperCase()} from ${n2ip(p.src)} refused by access-class ${V.acl}`,null,true);
    else if(!why){const u=d.users[p.vty.user];if(u&&u.secret===p.vty.pass){S.flags['breach:'+d.name]=true;log(d,null,'drop',`%SEC_LOGIN-5-LOGIN_SUCCESS: Login Success [user: ${p.vty.user}] [Source: ${n2ip(p.src)}] [localport: 22]`,null,true)}
-    else{S.threat.fails=(S.threat.fails||0)+1;log(d,null,'drop',`%SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: ${p.vty.user}] [Source: ${n2ip(p.src)}] [localport: ${p.dport}] [Reason: Login Authentication Failed]`,null,true)}}
+    else{loginFail(d,p);S.threat.fails=(S.threat.fails||0)+1;log(d,null,'drop',`%SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: ${p.vty.user}] [Source: ${n2ip(p.src)}] [localport: ${p.dport}] [Reason: Login Authentication Failed]`,null,true)}}
    return}
   ipOut(d,{src:p.dst,dst:p.src,ttl:64,sport:p.dport,dport:p.sport,vty:{id:p.vty.id,kind:k,ans:1,ok:!why,why,login:V.login},reply:true});return}
  if(p.http){if(p.http.status!==undefined||p.rst){wake('http'+p.http.id,p);return}
+  if((d.type==='router'||d.type==='l3switch'||d.type==='switch')&&p.dport===443){const A=d.https?restconf(d,p):null;ipOut(d,{src:p.dst,dst:p.src,ttl:64,sport:443,dport:p.sport,http:A?{id:p.http.id,status:A.status,title:'RESTCONF',body:'',json:A.json}:{id:p.http.id,status:0,refused:true},reply:true,rst:!A});return}
   if(d.svc.web&&d.svc.web.on){const w=d.svc.web;const A=w.app?webApp(d,p):null;ipOut(d,{src:p.dst,dst:p.src,ttl:64,sport:80,dport:p.sport,http:{id:p.http.id,status:A?A.status:200,title:A&&A.title||w.title,body:A&&A.body!==undefined?A.body:w.body,host:p.http.host,app:A?A.app:null},reply:true});return}
   ipOut(d,{src:p.dst,dst:p.src,ttl:64,dport:p.sport,http:{id:p.http.id,status:0,refused:true},reply:true,rst:true});return}}
 function rst(d,p){}
@@ -529,11 +551,11 @@ async function resolve(d,name){name=name.trim().toLowerCase();if(isHostT(d.type)
  if(!d.dns)return{err:'nodns'};const id=S.seq++;const src=srcFor(d,d.dns);if(!src)return{err:'noroute'};
  ipOut(d,{src,dst:d.dns,ttl:64,sport:49152+(id%1000),dport:53,dns:{id,q:name}});const r=await wait('dns'+id,1+50*S.hop);
  if(!r)return{err:'timeout'};if(!r.a)return{err:'nx'};S.flags['dns:'+d.name+':'+name]=true;return{ip:r.a,server:d.dns}}
-async function http(d,url){let host=url.replace(/^https?:\/\//,'').split('/')[0];const path='/'+url.replace(/^https?:\/\//,'').split('/').slice(1).join('/');
+async function http(d,url,opt){opt=opt||{};const tls=/^https:/i.test(url);let host=url.replace(/^https?:\/\//,'').split('/')[0];const path='/'+url.replace(/^https?:\/\//,'').split('/').slice(1).join('/');
  const r=await resolve(d,host);if(r.err)return r;const id=S.seq++;const src=srcFor(d,r.ip);if(!src)return{err:'noroute'};
- ipOut(d,{src,dst:r.ip,ttl:64,sport:50000+(id%9000),dport:80,http:{id,host,path}});const a=await wait('http'+id,1+80*S.hop);
+ ipOut(d,{src,dst:r.ip,ttl:64,sport:50000+(id%9000),dport:tls?443:80,http:{id,host,path,method:(opt.method||'GET').toUpperCase(),body:opt.body,auth:opt.auth,tls}});const a=await wait('http'+id,1+80*S.hop);
  if(!a)return{err:'timeout',ip:r.ip};if(a.http.refused)return{err:'refused',ip:r.ip};
- S.flags['http:'+d.name+':'+host.toLowerCase()]=true;return{ok:true,ip:r.ip,title:a.http.title,body:a.http.body,app:a.http.app||null,status:a.http.status}}
+ S.flags['http:'+d.name+':'+host.toLowerCase()]=true;return{ok:true,ip:r.ip,title:a.http.title,body:a.http.body,app:a.http.app||null,status:a.http.status,json:a.http.json}}
 
 async function vtyOpen(d,ip,kind){const id=S.seq++;const src=srcFor(d,ip);if(!src)return{err:'noroute'};
  ipOut(d,{src,dst:ip,ttl:64,sport:40000+(id%9000),dport:kind==='ssh'?22:23,vty:{id,kind}});const a=await wait('vty'+id,1+60*S.hop);
@@ -619,6 +641,6 @@ function scan(){return S.devs.filter(d=>d.type==='ap'&&d.wifi.on&&d.wifi.ssid).m
 function reset(){ospfSeen=new Map();S.threat={on:false,actors:[],ev:[],dnslog:false};hsrpAct.clear();raSig.clear();S.devs=[];S.links=[];S.ev=[];S.vis=[];S.log=[];S.cap=[];S.now=0;S.flags={};S.waiters.clear();emit('reset')}
 
 return{S,BC,ip2n,n2ip,len2mask,mask2len,validMask,same,net,isPrivate,mkDev,dev,ifByName,normIf,svi,l3ifs,ifUp,linkUp,peer,carries,connect,disconnect,
- tick,later,log,summary,vtyOpen,macAtLeast,sqlWhere,webApp,threatTick,clockStr,sevOf,ntpWatch,snmpReq,arpAttack,vlRange,parse6,parse6p,fmt6,net6,eui64,llOf,isLL,addrs6,glob6,routes6,lookup6,ping6,sendRS,v6Watch,isMine6,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
+ tick,later,log,summary,vtyOpen,loginFail,macAtLeast,sqlWhere,webApp,threatTick,clockStr,sevOf,ntpWatch,snmpReq,arpAttack,vlRange,parse6,parse6p,fmt6,net6,eui64,llOf,isLL,addrs6,glob6,routes6,lookup6,ping6,sendRS,v6Watch,isMine6,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
  on:f=>S.listeners.push(f),emit}
 })();

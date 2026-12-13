@@ -52,7 +52,32 @@ function build(){NL.reset();const D=NL.mkDev;
  link(a2,'Fa0/1',rec,'eth0');link(a2,'Fa0/2',pr,'eth0');
  return{ont,fw,r1,core,a1,a2,dh,web,p1,p2,p3,rec,gpc,pr,ap,lap}}
 
-const d=n=>NL.dev(n);const ip=(n,i)=>NL.n2ip((NL.dev(n).ifs[i||0]||{}).ip||0);
+const d=n=>NL.dev(n);
+function ios(n,lines){const x=NL.dev(n),so={mode:'config',ifs:[],pool:null,vlan:null,hist:[],busy:false};for(const l of lines)CLI.run(x,l,()=>{},false,so);x.saved=true}
+const renew=(...ns)=>ns.forEach(n=>{const x=NL.dev(n);x.ifs[0].ip=0;x.ifs[0].mask=0;x.gw=0;x.arp.clear();NL.dhcpStart(x,x.ifs[0])});
+const web=(n,h)=>F('http:'+n+':'+(h||'intranet.moosa.local'));
+let lastFault='';
+const FAULTS=[
+ {id:'shut',who:'Staff office',story:'Ayesha on STAFF-PC2: "My PC says No network since this morning. The cable is plugged in, I checked."',goal:'STAFF-PC2 opens intranet.moosa.local',ok:()=>web('STAFF-PC2'),root:()=>NL.ifByName(d('ASW1'),'Fa0/2').admin,
+  brk(){ios('ASW1',['interface Fa0/2','shutdown']);renew('STAFF-PC2')},hints:['Start at the PC: ipconfig. No address and the link is down?','Follow the cable to the switch port. What does show ip interface brief say about it?','The port was shut down by hand: interface Fa0/2, no shutdown.']},
+ {id:'vlan',who:'Staff office',story:'Ayesha on STAFF-PC2: "The intranet does not open, but Google works. My address looks different from my colleagues\'."',goal:'STAFF-PC2 has a 10.0.10.x address and opens intranet.moosa.local',ok:()=>inNet('STAFF-PC2','10.0.10.')&&web('STAFF-PC2'),root:()=>NL.ifByName(d('ASW1'),'Fa0/2').sw.vlan===10,
+  brk(){ios('ASW1',['interface Fa0/2','switchport access vlan 20']);renew('STAFF-PC2')},hints:['Compare ipconfig on STAFF-PC2 with STAFF-PC1. Which subnet is it in?','10.0.20.x is the guest VLAN. Which VLAN is its switch port in? show vlan brief on ASW1.','interface Fa0/2, switchport access vlan 10, then ipconfig /renew on the PC.']},
+ {id:'helper',who:'Staff office',story:'All three staff PCs show a 169.254 address or none at all after a power cut. The guest kiosk still works.',goal:'STAFF-PC1 gets a 10.0.10.x address and opens the intranet',ok:()=>inNet('STAFF-PC1','10.0.10.')&&web('STAFF-PC1'),root:()=>{const v=d('CORE').svis.get(10);return !!v&&v.helper===NL.ip2n('10.0.99.10')},
+  brk(){ios('CORE',['interface Vlan10','no ip helper-address 10.0.99.10']);renew('STAFF-PC1','STAFF-PC2','STAFF-PC3')},hints:['The DHCP server is in another VLAN. How do DHCP broadcasts get there?','Compare interface Vlan10 and Vlan20 on CORE: show running-config.','interface Vlan10, ip helper-address 10.0.99.10, then ipconfig /renew.']},
+ {id:'dns',who:'Staff office',story:'STAFF-PC1: "intranet.moosa.local just spins and times out. Other websites are fine."',goal:'STAFF-PC1 opens intranet.moosa.local',ok:()=>web('STAFF-PC1'),root:()=>d('SRV-DNS').svc.dns.records.some(r=>r.name==='intranet.moosa.local'&&r.ip==='10.0.99.20'),
+  brk(){d('SRV-DNS').svc.dns.records.find(r=>r.name==='intranet.moosa.local').ip='10.0.99.21'},hints:['nslookup intranet.moosa.local on the PC. Is that the web server\'s address?','SRV-WEB has 10.0.99.20. Look at the DNS records on SRV-DNS (Services tab).','Fix the A record for intranet.moosa.local to 10.0.99.20.']},
+ {id:'defroute',who:'Everyone',story:'Nobody can reach the Internet. The intranet still works for everyone.',goal:'STAFF-PC1 opens example.com',ok:()=>web('STAFF-PC1','example.com'),root:()=>d('R1').routes.some(r=>r.net===0&&r.mask===0),
+  brk(){ios('R1',['no ip route 0.0.0.0 0.0.0.0 203.0.113.1'])},hints:['tracert 8.8.8.8 from a PC. Where does it stop?','On R1: show ip route. Is there a gateway of last resort?','ip route 0.0.0.0 0.0.0.0 203.0.113.1']},
+ {id:'nat',who:'Everyone',story:'Websites stopped loading everywhere. A ping to 8.8.8.8 from R1 itself works fine.',goal:'STAFF-PC1 opens example.com',ok:()=>web('STAFF-PC1','example.com'),root:()=>NL.ifByName(d('R1'),'Gi0/1').nat==='inside',
+  brk(){ios('R1',['interface Gi0/1','no ip nat inside'])},hints:['If R1 can reach the Internet but PCs cannot, think about private addresses.','show ip nat translations is empty. Check which interfaces are NAT inside and outside in show running-config.','interface Gi0/1, ip nat inside']},
+ {id:'cable',who:'Staff office',story:'STAFF-PC3 went offline after the cleaners came through the office.',goal:'STAFF-PC3 opens intranet.moosa.local',ok:()=>web('STAFF-PC3'),root:()=>!!d('STAFF-PC3').ifs[0].link,
+  brk(){NL.disconnect(d('STAFF-PC3').ifs[0]);renew('STAFF-PC3')},hints:['Look at the back of STAFF-PC3. Is there a cable?','A PC to a switch needs a straight-through Cat6 cable.','Plug STAFF-PC3 eth0 into a free staff port on ASW1 (Fa0/1 to Fa0/12), then ipconfig /renew.']},
+ {id:'gw',who:'Staff office',story:'STAFF-PC1: "I can print, but no website opens, not even the intranet." Someone "fixed" its network settings last week.',goal:'STAFF-PC1 opens example.com',ok:()=>web('STAFF-PC1','example.com'),root:()=>{const p=d('STAFF-PC1');return p.dhcp||p.gw===NL.ip2n('10.0.10.1')},
+  brk(){const p=d('STAFF-PC1');p.dhcp=false;p.ifs[0].ip=NL.ip2n('10.0.10.77');p.ifs[0].mask=NL.len2mask(24);p.gw=NL.ip2n('10.0.10.254');p.dns=NL.ip2n('10.0.99.10');p.arp.clear()},hints:['Same subnet works, other subnets do not. Which setting sends traffic off the subnet?','ipconfig: the default gateway is 10.0.10.254. What is the real gateway for VLAN 10?','Set the gateway to 10.0.10.1, or turn DHCP back on (IP settings tab).']},
+ {id:'acl',who:'Staff office',story:'Staff cannot open the intranet. Ping to 10.0.99.20 works, and the guest kiosk can open it.',goal:'STAFF-PC1 opens intranet.moosa.local',ok:()=>web('STAFF-PC1'),root:()=>{const v=d('CORE').svis.get(10);return !v.aclIn||NL.aclOk(d('CORE'),v.aclIn,{src:NL.ip2n('10.0.10.101'),dst:NL.ip2n('10.0.99.20'),http:{},dport:80})},
+  brk(){ios('CORE',['access-list 140 deny tcp 10.0.10.0 0.0.0.255 host 10.0.99.20 eq 80','access-list 140 permit ip any any','interface Vlan10','ip access-group 140 in'])},hints:['Ping works but the web does not: something filters by port.','On CORE: show access-lists, and look for ip access-group under interface Vlan10.','Remove the deny line or the access-group: interface Vlan10, no ip access-group 140 in.']},
+ {id:'srvip',who:'Everyone',story:'The intranet is down for everyone. The web server was moved to a new rack yesterday.',goal:'STAFF-PC1 opens intranet.moosa.local',ok:()=>web('STAFF-PC1'),root:()=>d('SRV-WEB').ifs[0].ip===NL.ip2n('10.0.99.20'),
+  brk(){d('SRV-WEB').ifs[0].ip=NL.ip2n('10.0.99.200')},hints:['nslookup gives 10.0.99.20. Does anything answer a ping there?','Open SRV-WEB: what address does it have now?','Set SRV-WEB back to 10.0.99.20 /24 in its IP settings; DNS and every bookmark point there.']}];const ip=(n,i)=>NL.n2ip((NL.dev(n).ifs[i||0]||{}).ip||0);
 const roComm=()=>{const c=d('CORE');for(const[k,v]of Object.entries(c.snmp.comms)){if(v.mode!=='ro'||!v.acl||/^(public|private)$/i.test(k))continue;const A=c.acls[v.acl];if(!A)continue;
  if(NL.aclOk(c,v.acl,{src:NL.ip2n('10.0.99.10')})&&!NL.aclOk(c,v.acl,{src:NL.ip2n('10.0.10.101')}))return k}return null};
 const reportList=m=>(typeof m.report==='function'?m.report():m.report||[]).map(x=>String(x).toLowerCase());
@@ -298,6 +323,30 @@ const MISSIONS=[
   ['Fix search.php on SRV-WEB: HTML-encode the output',()=>d('SRV-WEB').svc.web.app.patched.xss],
   ['Run the same test again: the text shows, nothing runs',()=>F('xss:blocked')]],
  hints:['STAFF-PC1 → Browser → intranet.moosa.local → Notice board → timetable. The address bar shows /search?q=timetable.','Search for  <script>alert(1)<\/script>  or  <img src=x onerror=alert(1)>. The page puts it straight into the HTML.','SRV-WEB → Web app tab: pick htmlspecialchars, Deploy, then search for the same text again.']},
+{id:'m29',title:'Lock down the edge router',lvl:'Device hardening',who:'Auditor',
+ story:'An external auditor is coming on Monday. Her checklist for R1: a legal warning banner, no readable passwords in the config, idle sessions that log out by themselves, no 30-second freezes when someone mistypes a command, and protection against password guessing.',
+ goals:[['Console into R1 and set a login banner (banner motd)',()=>!!d('R1').banner],
+  ['Encrypt plain-text passwords in the config',()=>!!d('R1').pwEnc],
+  ['Idle console and VTY sessions log out within 10 minutes',()=>{const T=d('R1').execTO||{};return['con','vty'].every(k=>T[k]&&(T[k].m>0||T[k].s>0)&&T[k].m*60+T[k].s<=600)}],
+  ['Stop typos being looked up as host names',()=>!!d('R1').noLookup],
+  ['Block logins for a while after repeated failures, then check it with show login',()=>!!d('R1').block&&F('cmd:R1:show login')]],
+ hints:['Plug the console cable (5) into R1. In config mode:  banner motd #Authorised staff only. Activity is logged.#','service password-encryption  then  line console 0  →  exec-timeout 5 0, and the same under  line vty 0 4.','no ip domain-lookup   and   login block-for 120 attempts 3 within 60. Back in privileged mode run  show login.']},
+{id:'m30',title:'Neighbours from another vendor',lvl:'LLDP',who:'Network team',
+ story:'Next month a new switch from a different vendor joins the network. It does not speak CDP, the Cisco-only neighbour protocol, but everyone speaks LLDP. Turn LLDP on for CORE and ASW1 and prove they can see each other through it.',
+ goals:[['Look at the neighbours CORE knows through CDP today',()=>F('cmd:CORE:show cdp neighbors')],
+  ['Turn on LLDP on CORE and on ASW1',()=>!!d('CORE').lldp&&!!d('ASW1').lldp],
+  ['On CORE, show the LLDP neighbours: ASW1 must be listed',()=>F('lldp:CORE')&&!!d('ASW1').lldp]],
+ hints:['Console into CORE, then  show cdp neighbors.','In config mode on both switches:  lldp run','On CORE:  show lldp neighbors. A neighbour only shows up when LLDP runs on both ends.']},
+{id:'m31',title:'Stop typing, start scripting',lvl:'Automation: RESTCONF',who:'IT manager',
+ story:'Imran: "Next year we will have thirty routers. Nobody is going to console into each one to change a description." Turn on RESTCONF on R1, read its interfaces as JSON from STAFF-PC1, then change one through the API instead of the CLI.',
+ goals:[['On R1: HTTPS server, RESTCONF, and a privilege 15 user for the API',()=>{const r=d('R1');return r.https&&r.restconf&&Object.values(r.users).some(u=>u.priv>=15)}],
+  ['From STAFF-PC1, read R1\'s interfaces as JSON with curl',()=>F('rest:GET:R1')],
+  ['Through the API, set the description of Gi0/1 to mention the API',()=>F('rest:PATCH:R1')&&/api/i.test(NL.ifByName(d('R1'),'Gi0/1').desc)],
+  ['Back on R1, find the new description in the running config',()=>F('cmd:R1:show run')&&F('rest:PATCH:R1')]],
+ hints:['Console into R1, config mode:  username api privilege 15 secret Api#2026   ip http secure-server   restconf','On STAFF-PC1:  curl -k -u api:Api#2026 https://10.0.0.1/restconf/data/ietf-interfaces:interfaces   (-k accepts the self-signed certificate)','curl -k -u api:Api#2026 -X PATCH -d \'{"ietf-interfaces:interface":{"description":"Uplink to CORE - set by API"}}\' https://10.0.0.1/restconf/data/ietf-interfaces:interfaces/interface=GigabitEthernet0%2F1   then on R1: show running-config']},
+{id:'fix',title:'Troubleshooting shift',lvl:'Random fault',who:'Staff office',story:'',goals:[],hints:[],
+ setup(){const pool=FAULTS.filter(f=>f.id!==lastFault);const f=pool[Math.floor(Math.random()*pool.length)];lastFault=f.id;f.brk();this.fault=f.id;this.who=f.who;this.story=f.story+' Find the cause and fix it properly; a workaround on the PC does not count.';
+  this.goals=[[f.goal,f.ok],['The real cause is fixed',f.root]];this.hints=f.hints;this.go=null}},
 {id:'sandbox',title:'Free play',lvl:'Sandbox',who:'You',story:'The whole office network works. Break it, rebuild it, trace packets, try your own designs.',setup(){},goals:[],hints:['Try: traceroute 8.8.8.8 from a staff PC, then watch the packets in the map view (M).']}
 ];
 // Guide arrow: which device each goal happens at. A function gets {carry:'DEVICE the held cable starts at'}.
@@ -305,7 +354,7 @@ const GO={m1:[c=>c.carry==='RECEPTION'?'ASW2':'RECEPTION','RECEPTION','RECEPTION
  m2:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m3:['ASW1','ASW1','GUEST-KIOSK','GUEST-KIOSK'],m4:['R1','R1','R1','STAFF-PC1'],
  m5:['STAFF-PC2','SRV-DNS','STAFF-PC2'],m6:['AP1','LAPTOP','LAPTOP'],m7:['CORE','CORE','CORE','GUEST-KIOSK'],
  m8:[c=>c.carry==='CORE'?'ASW2':'CORE','ASW2','RECEPTION','RECEPTION'],
- m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],m12:['R1','R1','CORE','STAFF-PC1'],m13:[c=>c.carry==='R1'?'ASW2':'R1','R1','R1','RECEPTION'],m14:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW1','CORE','RECEPTION'],m27:['STAFF-PC1','STAFF-PC1','SRV-WEB','STAFF-PC1'],m28:['STAFF-PC1','STAFF-PC1','SRV-WEB','STAFF-PC1'],m25:['FW1','FW1','FW1','R1'],m26:['SRV-DNS','SRV-DNS','ASW1','STAFF-PC3'],m23:['SRV-DNS','CORE','R1','SRV-DNS'],m24:['SRV-DNS','CORE','CORE','SRV-DNS'],m21:['STAFF-PC2','ASW1','ASW1','STAFF-PC2'],m22:['STAFF-PC1','ASW1','ASW1','STAFF-PC1'],m19:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m20:['R1','CORE','R1','STAFF-PC1'],m16:['CORE','CORE','STAFF-PC1','SRV-DNS'],m17:['R1','FW1','ISP-ONT'],m18:['CORE','CORE','R1','CORE'],m15:[c=>c.carry==='CORE'?'ASW1':'CORE','ASW1','CORE','STAFF-PC1'],
+ m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],m12:['R1','R1','CORE','STAFF-PC1'],m13:[c=>c.carry==='R1'?'ASW2':'R1','R1','R1','RECEPTION'],m14:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW1','CORE','RECEPTION'],m31:['R1','STAFF-PC1','STAFF-PC1','R1'],m29:['R1','R1','R1','R1','R1'],m30:['CORE','ASW1','CORE'],m27:['STAFF-PC1','STAFF-PC1','SRV-WEB','STAFF-PC1'],m28:['STAFF-PC1','STAFF-PC1','SRV-WEB','STAFF-PC1'],m25:['FW1','FW1','FW1','R1'],m26:['SRV-DNS','SRV-DNS','ASW1','STAFF-PC3'],m23:['SRV-DNS','CORE','R1','SRV-DNS'],m24:['SRV-DNS','CORE','CORE','SRV-DNS'],m21:['STAFF-PC2','ASW1','ASW1','STAFF-PC2'],m22:['STAFF-PC1','ASW1','ASW1','STAFF-PC1'],m19:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m20:['R1','CORE','R1','STAFF-PC1'],m16:['CORE','CORE','STAFF-PC1','SRV-DNS'],m17:['R1','FW1','ISP-ONT'],m18:['CORE','CORE','R1','CORE'],m15:[c=>c.carry==='CORE'?'ASW1':'CORE','ASW1','CORE','STAFF-PC1'],
  m11:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW2','RECEPTION']};
 // a port-security violation means the kiosk must prove it works again afterwards
 NL.on(t=>{if(t==='psviol')delete NL.S.flags['http:GUEST-KIOSK:example.com'];if(t==='hsrp')delete NL.S.flags['http:STAFF-PC1:example.com']});

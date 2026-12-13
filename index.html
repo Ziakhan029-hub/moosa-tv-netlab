@@ -283,6 +283,11 @@ button.pri{background:var(--g);border-color:var(--g);color:#06210f}button.pri:ho
 .labn{display:grid;gap:4px;font-size:13px;color:var(--mut);max-width:360px;margin-bottom:8px}
 .lslots{display:grid;gap:6px}.lslot{display:flex;gap:12px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px}.lslot b{white-space:nowrap}.lslot .mut{flex:1;font-size:12.5px}.lslot div{display:flex;gap:6px;flex-shrink:0}.lslot button,.lablist button,.labx button{white-space:nowrap;padding:6px 12px}
 .labx{margin-top:14px}.labx summary{cursor:pointer;color:var(--mut)}.labx textarea{width:100%;font:12px var(--mono);margin:8px 0;background:rgba(0,0,0,.3);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:8px}.labx div{display:flex;gap:6px;flex-wrap:wrap}
+
+/* drill */
+#drill header .mut{font-size:12.5px;margin-left:auto}.dq{font-size:19px;font-weight:600;margin:18px 0 12px}.drow{display:flex;gap:8px}.drow input{flex:1;font:15px var(--mono)}
+.dfb{margin-top:12px;padding:10px 12px;border-radius:10px;border:1px solid var(--line)}.dfb.ok{border-color:var(--g);background:rgba(52,199,89,.08)}.dfb.bad{border-color:#e5484d;background:rgba(229,72,77,.08)}.dfb p{margin:6px 0 0;color:var(--mut);font-size:13.5px;line-height:1.5}
+.dres{display:grid;gap:4px;margin:18px 0}.dres b{font-size:34px}.dres span{color:var(--mut)}
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
  <symbol id="i-hand" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M8 12V5.5a1.5 1.5 0 0 1 3 0V11m0-6.5a1.5 1.5 0 0 1 3 0V11m0-5a1.5 1.5 0 0 1 3 0v6.5m0-3a1.5 1.5 0 0 1 3 0V15a7 7 0 0 1-7 7h-1.5a6 6 0 0 1-4.7-2.3L4 15.2a1.6 1.6 0 0 1 2.5-2L8 15"/></symbol>
@@ -591,6 +596,27 @@ function webApp(d,p){const w=d.svc.web,A=w.app,path=p.http.path||'/',route=path.
   emit('flags');const m=t.match(/<\s*script[^>]*>([\s\S]*?)<\s*\/\s*script\s*>/i)||t.match(/on\w+\s*=\s*["']?([^"'>]+)/i)||t.match(/javascript:([^"'>\s]+)/i);
   return{status:200,title:'Staff portal: search',body:'',app:{kind:'search',q:t,hits,ran:bad&&!A.patched.xss?(m?m[1]:t):null,encoded:bad&&A.patched.xss}}}
  return{status:404,title:'404 Not Found',body:`The page ${route} does not exist on this server.`,app:null}}
+function loginFail(d,p){if(!d.block)return;d.lfail=(d.lfail||[]).filter(t=>S.now-t<d.block.within);d.lfail.push(S.now);if(d.lfail.length>=d.block.tries&&!(d.quiet>S.now)){d.quiet=S.now+d.block.secs;d.lfail=[];S.flags['quiet:'+d.name]=true;log(d,null,'drop',`%SEC_LOGIN-1-QUIET_MODE_ON: Still timeleft for watching failures is ${d.block.within} secs, [user: ] [Source: ${n2ip(p.src)}] [localport: 22] [Reason: Login Authentication Failed] [ACL: sl_def_acl] at ${clockStr(d)}`,null,true);emit('cfg',d)}}
+/* ---------- RESTCONF (YANG data over HTTPS) ---------- */
+const longIf=n=>n.replace(/^Gi(?=\d)/,'GigabitEthernet').replace(/^Fa(?=\d)/,'FastEthernet');
+function ifJson(f){const o={name:longIf(f.name),description:f.desc||'',type:'iana-if-type:ethernetCsmacd',enabled:!!f.admin};if(f.ip)o['ietf-ip:ipv4']={address:[{ip:n2ip(f.ip),netmask:n2ip(f.mask)}]};return o}
+function restconf(d,p){const H=p.http,m=H.method||'GET',path=decodeURIComponent((H.path||'/').split('?')[0]).replace(/\/+$/,'');const from=n2ip(p.src);
+ if(!path.startsWith('/restconf'))return{status:404,json:{errors:{error:[{'error-tag':'invalid-value','error-message':'Only /restconf/ is served on this port'}]}}};
+ if(!d.restconf)return{status:404,json:{errors:{error:[{'error-tag':'invalid-value','error-message':'RESTCONF is not enabled (config: restconf)'}]}}};
+ const[u,pw]=String(H.auth||'').split(':');const U=d.users[u];if(!U||U.secret!==pw){log(d,null,'drop',`%RESTCONF-4-AUTH: failed login for '${u||''}' from ${from}`,null,true);return{status:401,json:{errors:{error:[{'error-tag':'access-denied','error-message':'Unauthorized: use a local user with privilege 15'}]}}}}
+ if(U.priv<15)return{status:403,json:{errors:{error:[{'error-tag':'access-denied','error-message':`User ${u} has privilege ${U.priv}; RESTCONF needs privilege 15`}]}}};
+ const ok=(j,st)=>{S.flags['rest:'+m+':'+d.name]=true;emit('flags');return{status:st||200,json:j}};
+ if(path==='/restconf'||path==='/restconf/data')return ok({'ietf-restconf:data':{'ietf-interfaces:interfaces':'…','Cisco-IOS-XE-native:native':'…'}});
+ if(path==='/restconf/data/Cisco-IOS-XE-native:native/hostname'){if(m==='GET')return ok({'Cisco-IOS-XE-native:hostname':d.name});
+  if(m==='PATCH'||m==='PUT'){let b;try{b=JSON.parse(H.body||'')}catch(e){return{status:400,json:{errors:{error:[{'error-tag':'malformed-message','error-message':'The body is not valid JSON'}]}}}}const v=b['Cisco-IOS-XE-native:hostname']||b.hostname;if(!v||!/^[A-Za-z][\w-]{0,62}$/.test(v))return{status:400,json:{errors:{error:[{'error-tag':'invalid-value','error-message':'hostname must start with a letter'}]}}};d.name=v;emit('rename',d);log(d,null,'link',`%DMI-5-CONFIG_I: hostname changed to ${v} by RESTCONF from ${from}`);return ok(null,204)}}
+ if(path==='/restconf/data/ietf-interfaces:interfaces'&&m==='GET')return ok({'ietf-interfaces:interfaces':{interface:d.ifs.filter(f=>f.kind!=='wifi').map(ifJson)}});
+ const mm=path.match(/^\/restconf\/data\/ietf-interfaces:interfaces\/interface=(.+)$/);
+ if(mm){const f=d.ifs.find(x=>longIf(x.name).toLowerCase()===mm[1].toLowerCase()||x.name.toLowerCase()===mm[1].toLowerCase());if(!f)return{status:404,json:{errors:{error:[{'error-tag':'invalid-value','error-message':`No interface ${mm[1]}`}]}}};
+  if(m==='GET')return ok({'ietf-interfaces:interface':ifJson(f)});
+  if(m==='PATCH'||m==='PUT'){let b;try{b=JSON.parse(H.body||'')}catch(e){return{status:400,json:{errors:{error:[{'error-tag':'malformed-message','error-message':'The body is not valid JSON'}]}}}}const x=b['ietf-interfaces:interface']||b;
+   if(x.description!==undefined)f.desc=String(x.description).slice(0,200);if(x.enabled!==undefined){f.admin=!!x.enabled;onLinkChange(f)}log(d,null,'link',`%DMI-5-CONFIG_I: ${f.name} changed by RESTCONF from ${from}`);emit('cfg',d);return ok(null,204)}
+  return{status:405,json:{errors:{error:[{'error-tag':'operation-not-supported','error-message':`${m} is not supported here`}]}}}}
+ return{status:404,json:{errors:{error:[{'error-tag':'invalid-value','error-message':'Uri path not found'}]}}}}
 function psCheck(d,f,fr){const P=f.ps;if(P.macs.some(m=>m.mac===fr.src))return true;
  if(P.macs.length<P.max){P.macs.push({mac:fr.src,sticky:P.sticky});log(d,f,'link',`Port security on ${f.name} learned ${fr.src}${P.sticky?' (sticky)':''}`);emit('cfg',d);return true}
  P.count++;P.last=fr.src;S.flags['psviol:'+d.name+':'+f.name]=true;
@@ -795,15 +821,16 @@ function local(d,f,p){
  if(p.dns){if(p.dns.qr){wake('dns'+p.dns.id,p.dns);return}
   if(d.svc.dns&&d.svc.dns.on)return dnsServe(d,p);return rst(d,p)}
  if(p.vty){if(p.vty.ans){wake('vty'+p.vty.id,p.vty);return}
-  const V=d.vty,k=p.vty.kind,tr=V.transport,can=d.type==='switch'||d.type==='router'||d.type==='l3switch';let why='';
+  const V=d.vty,k=p.vty.kind,tr=V.transport,can=d.type==='switch'||d.type==='router'||d.type==='l3switch';let why='';if(d.quiet&&S.now<d.quiet){if(p.atk)return;ipOut(d,{src:p.dst,dst:p.src,ttl:64,sport:p.dport,dport:p.sport,vty:{id:p.vty.id,kind:k,ans:1,ok:false,why:'quiet'},reply:true});return}
   if(!can)why='refused';else if(tr==='none'||tr!=='all'&&tr!==k)why='refused';else if(k==='ssh'&&!d.rsa)why='nokeys';else if(k==='ssh'&&V.login!=='local')why='nologin';
   else if(V.acl&&!aclOk(d,V.acl,p))why='acl';else if(k==='telnet'&&!V.login)why='nopass';else if(V.login==='local'&&!Object.keys(d.users).length)why='nousers';
   if(p.atk){if(why==='acl')log(d,null,'drop',`%SEC_LOGIN-4-ACCESS_DENIED: ${k.toUpperCase()} from ${n2ip(p.src)} refused by access-class ${V.acl}`,null,true);
    else if(!why){const u=d.users[p.vty.user];if(u&&u.secret===p.vty.pass){S.flags['breach:'+d.name]=true;log(d,null,'drop',`%SEC_LOGIN-5-LOGIN_SUCCESS: Login Success [user: ${p.vty.user}] [Source: ${n2ip(p.src)}] [localport: 22]`,null,true)}
-    else{S.threat.fails=(S.threat.fails||0)+1;log(d,null,'drop',`%SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: ${p.vty.user}] [Source: ${n2ip(p.src)}] [localport: ${p.dport}] [Reason: Login Authentication Failed]`,null,true)}}
+    else{loginFail(d,p);S.threat.fails=(S.threat.fails||0)+1;log(d,null,'drop',`%SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: ${p.vty.user}] [Source: ${n2ip(p.src)}] [localport: ${p.dport}] [Reason: Login Authentication Failed]`,null,true)}}
    return}
   ipOut(d,{src:p.dst,dst:p.src,ttl:64,sport:p.dport,dport:p.sport,vty:{id:p.vty.id,kind:k,ans:1,ok:!why,why,login:V.login},reply:true});return}
  if(p.http){if(p.http.status!==undefined||p.rst){wake('http'+p.http.id,p);return}
+  if((d.type==='router'||d.type==='l3switch'||d.type==='switch')&&p.dport===443){const A=d.https?restconf(d,p):null;ipOut(d,{src:p.dst,dst:p.src,ttl:64,sport:443,dport:p.sport,http:A?{id:p.http.id,status:A.status,title:'RESTCONF',body:'',json:A.json}:{id:p.http.id,status:0,refused:true},reply:true,rst:!A});return}
   if(d.svc.web&&d.svc.web.on){const w=d.svc.web;const A=w.app?webApp(d,p):null;ipOut(d,{src:p.dst,dst:p.src,ttl:64,sport:80,dport:p.sport,http:{id:p.http.id,status:A?A.status:200,title:A&&A.title||w.title,body:A&&A.body!==undefined?A.body:w.body,host:p.http.host,app:A?A.app:null},reply:true});return}
   ipOut(d,{src:p.dst,dst:p.src,ttl:64,dport:p.sport,http:{id:p.http.id,status:0,refused:true},reply:true,rst:true});return}}
 function rst(d,p){}
@@ -883,11 +910,11 @@ async function resolve(d,name){name=name.trim().toLowerCase();if(isHostT(d.type)
  if(!d.dns)return{err:'nodns'};const id=S.seq++;const src=srcFor(d,d.dns);if(!src)return{err:'noroute'};
  ipOut(d,{src,dst:d.dns,ttl:64,sport:49152+(id%1000),dport:53,dns:{id,q:name}});const r=await wait('dns'+id,1+50*S.hop);
  if(!r)return{err:'timeout'};if(!r.a)return{err:'nx'};S.flags['dns:'+d.name+':'+name]=true;return{ip:r.a,server:d.dns}}
-async function http(d,url){let host=url.replace(/^https?:\/\//,'').split('/')[0];const path='/'+url.replace(/^https?:\/\//,'').split('/').slice(1).join('/');
+async function http(d,url,opt){opt=opt||{};const tls=/^https:/i.test(url);let host=url.replace(/^https?:\/\//,'').split('/')[0];const path='/'+url.replace(/^https?:\/\//,'').split('/').slice(1).join('/');
  const r=await resolve(d,host);if(r.err)return r;const id=S.seq++;const src=srcFor(d,r.ip);if(!src)return{err:'noroute'};
- ipOut(d,{src,dst:r.ip,ttl:64,sport:50000+(id%9000),dport:80,http:{id,host,path}});const a=await wait('http'+id,1+80*S.hop);
+ ipOut(d,{src,dst:r.ip,ttl:64,sport:50000+(id%9000),dport:tls?443:80,http:{id,host,path,method:(opt.method||'GET').toUpperCase(),body:opt.body,auth:opt.auth,tls}});const a=await wait('http'+id,1+80*S.hop);
  if(!a)return{err:'timeout',ip:r.ip};if(a.http.refused)return{err:'refused',ip:r.ip};
- S.flags['http:'+d.name+':'+host.toLowerCase()]=true;return{ok:true,ip:r.ip,title:a.http.title,body:a.http.body,app:a.http.app||null,status:a.http.status}}
+ S.flags['http:'+d.name+':'+host.toLowerCase()]=true;return{ok:true,ip:r.ip,title:a.http.title,body:a.http.body,app:a.http.app||null,status:a.http.status,json:a.http.json}}
 
 async function vtyOpen(d,ip,kind){const id=S.seq++;const src=srcFor(d,ip);if(!src)return{err:'noroute'};
  ipOut(d,{src,dst:ip,ttl:64,sport:40000+(id%9000),dport:kind==='ssh'?22:23,vty:{id,kind}});const a=await wait('vty'+id,1+60*S.hop);
@@ -973,7 +1000,7 @@ function scan(){return S.devs.filter(d=>d.type==='ap'&&d.wifi.on&&d.wifi.ssid).m
 function reset(){ospfSeen=new Map();S.threat={on:false,actors:[],ev:[],dnslog:false};hsrpAct.clear();raSig.clear();S.devs=[];S.links=[];S.ev=[];S.vis=[];S.log=[];S.cap=[];S.now=0;S.flags={};S.waiters.clear();emit('reset')}
 
 return{S,BC,ip2n,n2ip,len2mask,mask2len,validMask,same,net,isPrivate,mkDev,dev,ifByName,normIf,svi,l3ifs,ifUp,linkUp,peer,carries,connect,disconnect,
- tick,later,log,summary,vtyOpen,macAtLeast,sqlWhere,webApp,threatTick,clockStr,sevOf,ntpWatch,snmpReq,arpAttack,vlRange,parse6,parse6p,fmt6,net6,eui64,llOf,isLL,addrs6,glob6,routes6,lookup6,ping6,sendRS,v6Watch,isMine6,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
+ tick,later,log,summary,vtyOpen,loginFail,macAtLeast,sqlWhere,webApp,threatTick,clockStr,sevOf,ntpWatch,snmpReq,arpAttack,vlRange,parse6,parse6p,fmt6,net6,eui64,llOf,isLL,addrs6,glob6,routes6,lookup6,ping6,sendRS,v6Watch,isMine6,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
  on:f=>S.listeners.push(f),emit}
 })();
 
@@ -1031,7 +1058,32 @@ function build(){NL.reset();const D=NL.mkDev;
  link(a2,'Fa0/1',rec,'eth0');link(a2,'Fa0/2',pr,'eth0');
  return{ont,fw,r1,core,a1,a2,dh,web,p1,p2,p3,rec,gpc,pr,ap,lap}}
 
-const d=n=>NL.dev(n);const ip=(n,i)=>NL.n2ip((NL.dev(n).ifs[i||0]||{}).ip||0);
+const d=n=>NL.dev(n);
+function ios(n,lines){const x=NL.dev(n),so={mode:'config',ifs:[],pool:null,vlan:null,hist:[],busy:false};for(const l of lines)CLI.run(x,l,()=>{},false,so);x.saved=true}
+const renew=(...ns)=>ns.forEach(n=>{const x=NL.dev(n);x.ifs[0].ip=0;x.ifs[0].mask=0;x.gw=0;x.arp.clear();NL.dhcpStart(x,x.ifs[0])});
+const web=(n,h)=>F('http:'+n+':'+(h||'intranet.moosa.local'));
+let lastFault='';
+const FAULTS=[
+ {id:'shut',who:'Staff office',story:'Ayesha on STAFF-PC2: "My PC says No network since this morning. The cable is plugged in, I checked."',goal:'STAFF-PC2 opens intranet.moosa.local',ok:()=>web('STAFF-PC2'),root:()=>NL.ifByName(d('ASW1'),'Fa0/2').admin,
+  brk(){ios('ASW1',['interface Fa0/2','shutdown']);renew('STAFF-PC2')},hints:['Start at the PC: ipconfig. No address and the link is down?','Follow the cable to the switch port. What does show ip interface brief say about it?','The port was shut down by hand: interface Fa0/2, no shutdown.']},
+ {id:'vlan',who:'Staff office',story:'Ayesha on STAFF-PC2: "The intranet does not open, but Google works. My address looks different from my colleagues\'."',goal:'STAFF-PC2 has a 10.0.10.x address and opens intranet.moosa.local',ok:()=>inNet('STAFF-PC2','10.0.10.')&&web('STAFF-PC2'),root:()=>NL.ifByName(d('ASW1'),'Fa0/2').sw.vlan===10,
+  brk(){ios('ASW1',['interface Fa0/2','switchport access vlan 20']);renew('STAFF-PC2')},hints:['Compare ipconfig on STAFF-PC2 with STAFF-PC1. Which subnet is it in?','10.0.20.x is the guest VLAN. Which VLAN is its switch port in? show vlan brief on ASW1.','interface Fa0/2, switchport access vlan 10, then ipconfig /renew on the PC.']},
+ {id:'helper',who:'Staff office',story:'All three staff PCs show a 169.254 address or none at all after a power cut. The guest kiosk still works.',goal:'STAFF-PC1 gets a 10.0.10.x address and opens the intranet',ok:()=>inNet('STAFF-PC1','10.0.10.')&&web('STAFF-PC1'),root:()=>{const v=d('CORE').svis.get(10);return !!v&&v.helper===NL.ip2n('10.0.99.10')},
+  brk(){ios('CORE',['interface Vlan10','no ip helper-address 10.0.99.10']);renew('STAFF-PC1','STAFF-PC2','STAFF-PC3')},hints:['The DHCP server is in another VLAN. How do DHCP broadcasts get there?','Compare interface Vlan10 and Vlan20 on CORE: show running-config.','interface Vlan10, ip helper-address 10.0.99.10, then ipconfig /renew.']},
+ {id:'dns',who:'Staff office',story:'STAFF-PC1: "intranet.moosa.local just spins and times out. Other websites are fine."',goal:'STAFF-PC1 opens intranet.moosa.local',ok:()=>web('STAFF-PC1'),root:()=>d('SRV-DNS').svc.dns.records.some(r=>r.name==='intranet.moosa.local'&&r.ip==='10.0.99.20'),
+  brk(){d('SRV-DNS').svc.dns.records.find(r=>r.name==='intranet.moosa.local').ip='10.0.99.21'},hints:['nslookup intranet.moosa.local on the PC. Is that the web server\'s address?','SRV-WEB has 10.0.99.20. Look at the DNS records on SRV-DNS (Services tab).','Fix the A record for intranet.moosa.local to 10.0.99.20.']},
+ {id:'defroute',who:'Everyone',story:'Nobody can reach the Internet. The intranet still works for everyone.',goal:'STAFF-PC1 opens example.com',ok:()=>web('STAFF-PC1','example.com'),root:()=>d('R1').routes.some(r=>r.net===0&&r.mask===0),
+  brk(){ios('R1',['no ip route 0.0.0.0 0.0.0.0 203.0.113.1'])},hints:['tracert 8.8.8.8 from a PC. Where does it stop?','On R1: show ip route. Is there a gateway of last resort?','ip route 0.0.0.0 0.0.0.0 203.0.113.1']},
+ {id:'nat',who:'Everyone',story:'Websites stopped loading everywhere. A ping to 8.8.8.8 from R1 itself works fine.',goal:'STAFF-PC1 opens example.com',ok:()=>web('STAFF-PC1','example.com'),root:()=>NL.ifByName(d('R1'),'Gi0/1').nat==='inside',
+  brk(){ios('R1',['interface Gi0/1','no ip nat inside'])},hints:['If R1 can reach the Internet but PCs cannot, think about private addresses.','show ip nat translations is empty. Check which interfaces are NAT inside and outside in show running-config.','interface Gi0/1, ip nat inside']},
+ {id:'cable',who:'Staff office',story:'STAFF-PC3 went offline after the cleaners came through the office.',goal:'STAFF-PC3 opens intranet.moosa.local',ok:()=>web('STAFF-PC3'),root:()=>!!d('STAFF-PC3').ifs[0].link,
+  brk(){NL.disconnect(d('STAFF-PC3').ifs[0]);renew('STAFF-PC3')},hints:['Look at the back of STAFF-PC3. Is there a cable?','A PC to a switch needs a straight-through Cat6 cable.','Plug STAFF-PC3 eth0 into a free staff port on ASW1 (Fa0/1 to Fa0/12), then ipconfig /renew.']},
+ {id:'gw',who:'Staff office',story:'STAFF-PC1: "I can print, but no website opens, not even the intranet." Someone "fixed" its network settings last week.',goal:'STAFF-PC1 opens example.com',ok:()=>web('STAFF-PC1','example.com'),root:()=>{const p=d('STAFF-PC1');return p.dhcp||p.gw===NL.ip2n('10.0.10.1')},
+  brk(){const p=d('STAFF-PC1');p.dhcp=false;p.ifs[0].ip=NL.ip2n('10.0.10.77');p.ifs[0].mask=NL.len2mask(24);p.gw=NL.ip2n('10.0.10.254');p.dns=NL.ip2n('10.0.99.10');p.arp.clear()},hints:['Same subnet works, other subnets do not. Which setting sends traffic off the subnet?','ipconfig: the default gateway is 10.0.10.254. What is the real gateway for VLAN 10?','Set the gateway to 10.0.10.1, or turn DHCP back on (IP settings tab).']},
+ {id:'acl',who:'Staff office',story:'Staff cannot open the intranet. Ping to 10.0.99.20 works, and the guest kiosk can open it.',goal:'STAFF-PC1 opens intranet.moosa.local',ok:()=>web('STAFF-PC1'),root:()=>{const v=d('CORE').svis.get(10);return !v.aclIn||NL.aclOk(d('CORE'),v.aclIn,{src:NL.ip2n('10.0.10.101'),dst:NL.ip2n('10.0.99.20'),http:{},dport:80})},
+  brk(){ios('CORE',['access-list 140 deny tcp 10.0.10.0 0.0.0.255 host 10.0.99.20 eq 80','access-list 140 permit ip any any','interface Vlan10','ip access-group 140 in'])},hints:['Ping works but the web does not: something filters by port.','On CORE: show access-lists, and look for ip access-group under interface Vlan10.','Remove the deny line or the access-group: interface Vlan10, no ip access-group 140 in.']},
+ {id:'srvip',who:'Everyone',story:'The intranet is down for everyone. The web server was moved to a new rack yesterday.',goal:'STAFF-PC1 opens intranet.moosa.local',ok:()=>web('STAFF-PC1'),root:()=>d('SRV-WEB').ifs[0].ip===NL.ip2n('10.0.99.20'),
+  brk(){d('SRV-WEB').ifs[0].ip=NL.ip2n('10.0.99.200')},hints:['nslookup gives 10.0.99.20. Does anything answer a ping there?','Open SRV-WEB: what address does it have now?','Set SRV-WEB back to 10.0.99.20 /24 in its IP settings; DNS and every bookmark point there.']}];const ip=(n,i)=>NL.n2ip((NL.dev(n).ifs[i||0]||{}).ip||0);
 const roComm=()=>{const c=d('CORE');for(const[k,v]of Object.entries(c.snmp.comms)){if(v.mode!=='ro'||!v.acl||/^(public|private)$/i.test(k))continue;const A=c.acls[v.acl];if(!A)continue;
  if(NL.aclOk(c,v.acl,{src:NL.ip2n('10.0.99.10')})&&!NL.aclOk(c,v.acl,{src:NL.ip2n('10.0.10.101')}))return k}return null};
 const reportList=m=>(typeof m.report==='function'?m.report():m.report||[]).map(x=>String(x).toLowerCase());
@@ -1277,6 +1329,30 @@ const MISSIONS=[
   ['Fix search.php on SRV-WEB: HTML-encode the output',()=>d('SRV-WEB').svc.web.app.patched.xss],
   ['Run the same test again: the text shows, nothing runs',()=>F('xss:blocked')]],
  hints:['STAFF-PC1 → Browser → intranet.moosa.local → Notice board → timetable. The address bar shows /search?q=timetable.','Search for  <script>alert(1)<\/script>  or  <img src=x onerror=alert(1)>. The page puts it straight into the HTML.','SRV-WEB → Web app tab: pick htmlspecialchars, Deploy, then search for the same text again.']},
+{id:'m29',title:'Lock down the edge router',lvl:'Device hardening',who:'Auditor',
+ story:'An external auditor is coming on Monday. Her checklist for R1: a legal warning banner, no readable passwords in the config, idle sessions that log out by themselves, no 30-second freezes when someone mistypes a command, and protection against password guessing.',
+ goals:[['Console into R1 and set a login banner (banner motd)',()=>!!d('R1').banner],
+  ['Encrypt plain-text passwords in the config',()=>!!d('R1').pwEnc],
+  ['Idle console and VTY sessions log out within 10 minutes',()=>{const T=d('R1').execTO||{};return['con','vty'].every(k=>T[k]&&(T[k].m>0||T[k].s>0)&&T[k].m*60+T[k].s<=600)}],
+  ['Stop typos being looked up as host names',()=>!!d('R1').noLookup],
+  ['Block logins for a while after repeated failures, then check it with show login',()=>!!d('R1').block&&F('cmd:R1:show login')]],
+ hints:['Plug the console cable (5) into R1. In config mode:  banner motd #Authorised staff only. Activity is logged.#','service password-encryption  then  line console 0  →  exec-timeout 5 0, and the same under  line vty 0 4.','no ip domain-lookup   and   login block-for 120 attempts 3 within 60. Back in privileged mode run  show login.']},
+{id:'m30',title:'Neighbours from another vendor',lvl:'LLDP',who:'Network team',
+ story:'Next month a new switch from a different vendor joins the network. It does not speak CDP, the Cisco-only neighbour protocol, but everyone speaks LLDP. Turn LLDP on for CORE and ASW1 and prove they can see each other through it.',
+ goals:[['Look at the neighbours CORE knows through CDP today',()=>F('cmd:CORE:show cdp neighbors')],
+  ['Turn on LLDP on CORE and on ASW1',()=>!!d('CORE').lldp&&!!d('ASW1').lldp],
+  ['On CORE, show the LLDP neighbours: ASW1 must be listed',()=>F('lldp:CORE')&&!!d('ASW1').lldp]],
+ hints:['Console into CORE, then  show cdp neighbors.','In config mode on both switches:  lldp run','On CORE:  show lldp neighbors. A neighbour only shows up when LLDP runs on both ends.']},
+{id:'m31',title:'Stop typing, start scripting',lvl:'Automation: RESTCONF',who:'IT manager',
+ story:'Imran: "Next year we will have thirty routers. Nobody is going to console into each one to change a description." Turn on RESTCONF on R1, read its interfaces as JSON from STAFF-PC1, then change one through the API instead of the CLI.',
+ goals:[['On R1: HTTPS server, RESTCONF, and a privilege 15 user for the API',()=>{const r=d('R1');return r.https&&r.restconf&&Object.values(r.users).some(u=>u.priv>=15)}],
+  ['From STAFF-PC1, read R1\'s interfaces as JSON with curl',()=>F('rest:GET:R1')],
+  ['Through the API, set the description of Gi0/1 to mention the API',()=>F('rest:PATCH:R1')&&/api/i.test(NL.ifByName(d('R1'),'Gi0/1').desc)],
+  ['Back on R1, find the new description in the running config',()=>F('cmd:R1:show run')&&F('rest:PATCH:R1')]],
+ hints:['Console into R1, config mode:  username api privilege 15 secret Api#2026   ip http secure-server   restconf','On STAFF-PC1:  curl -k -u api:Api#2026 https://10.0.0.1/restconf/data/ietf-interfaces:interfaces   (-k accepts the self-signed certificate)','curl -k -u api:Api#2026 -X PATCH -d \'{"ietf-interfaces:interface":{"description":"Uplink to CORE - set by API"}}\' https://10.0.0.1/restconf/data/ietf-interfaces:interfaces/interface=GigabitEthernet0%2F1   then on R1: show running-config']},
+{id:'fix',title:'Troubleshooting shift',lvl:'Random fault',who:'Staff office',story:'',goals:[],hints:[],
+ setup(){const pool=FAULTS.filter(f=>f.id!==lastFault);const f=pool[Math.floor(Math.random()*pool.length)];lastFault=f.id;f.brk();this.fault=f.id;this.who=f.who;this.story=f.story+' Find the cause and fix it properly; a workaround on the PC does not count.';
+  this.goals=[[f.goal,f.ok],['The real cause is fixed',f.root]];this.hints=f.hints;this.go=null}},
 {id:'sandbox',title:'Free play',lvl:'Sandbox',who:'You',story:'The whole office network works. Break it, rebuild it, trace packets, try your own designs.',setup(){},goals:[],hints:['Try: traceroute 8.8.8.8 from a staff PC, then watch the packets in the map view (M).']}
 ];
 // Guide arrow: which device each goal happens at. A function gets {carry:'DEVICE the held cable starts at'}.
@@ -1284,7 +1360,7 @@ const GO={m1:[c=>c.carry==='RECEPTION'?'ASW2':'RECEPTION','RECEPTION','RECEPTION
  m2:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m3:['ASW1','ASW1','GUEST-KIOSK','GUEST-KIOSK'],m4:['R1','R1','R1','STAFF-PC1'],
  m5:['STAFF-PC2','SRV-DNS','STAFF-PC2'],m6:['AP1','LAPTOP','LAPTOP'],m7:['CORE','CORE','CORE','GUEST-KIOSK'],
  m8:[c=>c.carry==='CORE'?'ASW2':'CORE','ASW2','RECEPTION','RECEPTION'],
- m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],m12:['R1','R1','CORE','STAFF-PC1'],m13:[c=>c.carry==='R1'?'ASW2':'R1','R1','R1','RECEPTION'],m14:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW1','CORE','RECEPTION'],m27:['STAFF-PC1','STAFF-PC1','SRV-WEB','STAFF-PC1'],m28:['STAFF-PC1','STAFF-PC1','SRV-WEB','STAFF-PC1'],m25:['FW1','FW1','FW1','R1'],m26:['SRV-DNS','SRV-DNS','ASW1','STAFF-PC3'],m23:['SRV-DNS','CORE','R1','SRV-DNS'],m24:['SRV-DNS','CORE','CORE','SRV-DNS'],m21:['STAFF-PC2','ASW1','ASW1','STAFF-PC2'],m22:['STAFF-PC1','ASW1','ASW1','STAFF-PC1'],m19:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m20:['R1','CORE','R1','STAFF-PC1'],m16:['CORE','CORE','STAFF-PC1','SRV-DNS'],m17:['R1','FW1','ISP-ONT'],m18:['CORE','CORE','R1','CORE'],m15:[c=>c.carry==='CORE'?'ASW1':'CORE','ASW1','CORE','STAFF-PC1'],
+ m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],m12:['R1','R1','CORE','STAFF-PC1'],m13:[c=>c.carry==='R1'?'ASW2':'R1','R1','R1','RECEPTION'],m14:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW1','CORE','RECEPTION'],m31:['R1','STAFF-PC1','STAFF-PC1','R1'],m29:['R1','R1','R1','R1','R1'],m30:['CORE','ASW1','CORE'],m27:['STAFF-PC1','STAFF-PC1','SRV-WEB','STAFF-PC1'],m28:['STAFF-PC1','STAFF-PC1','SRV-WEB','STAFF-PC1'],m25:['FW1','FW1','FW1','R1'],m26:['SRV-DNS','SRV-DNS','ASW1','STAFF-PC3'],m23:['SRV-DNS','CORE','R1','SRV-DNS'],m24:['SRV-DNS','CORE','CORE','SRV-DNS'],m21:['STAFF-PC2','ASW1','ASW1','STAFF-PC2'],m22:['STAFF-PC1','ASW1','ASW1','STAFF-PC1'],m19:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m20:['R1','CORE','R1','STAFF-PC1'],m16:['CORE','CORE','STAFF-PC1','SRV-DNS'],m17:['R1','FW1','ISP-ONT'],m18:['CORE','CORE','R1','CORE'],m15:[c=>c.carry==='CORE'?'ASW1':'CORE','ASW1','CORE','STAFF-PC1'],
  m11:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW2','RECEPTION']};
 // a port-security violation means the kiosk must prove it works again afterwards
 NL.on(t=>{if(t==='psviol')delete NL.S.flags['http:GUEST-KIOSK:example.com'];if(t==='hsrp')delete NL.S.flags['http:STAFF-PC1:example.com']});
@@ -1337,7 +1413,7 @@ add(PR,'configure terminal',(d,s,a,o)=>{s.mode='config';o('Enter configuration c
 add(EX,'ping <rest>',(d,s,a,o)=>iosPing(d,a[0],o),'Send echo messages');
 add(EX,'traceroute <rest>',(d,s,a,o)=>iosTrace(d,a[0],o),'Trace route to destination');
 add(EX,'show ip interface brief',(d,s,a,o)=>{flag('cmd:'+d.name+':show ip interface brief');o(showIpBrief(d))},'Brief summary of IP status');
-add(EX,'show running-config',(d,s,a,o)=>o(runConf(d)),'Current operating configuration');
+add(EX,'show running-config',(d,s,a,o)=>{flag('cmd:'+d.name+':show run');o(runConf(d))},'Current operating configuration');
 add(EX,'show startup-config',(d,s,a,o)=>o(d.startup||'startup-config is not present'),'Contents of startup configuration');
 add(EX,'show ip route',(d,s,a,o)=>o(showRoute(d)),'IP routing table');
 add(EX,'show ip arp',(d,s,a,o)=>o(showArp(d)),'IP ARP table');
@@ -1351,7 +1427,9 @@ add(EX,'show interfaces <if>',(d,s,a,o)=>o(showIf(d,a[0])),'Interface details');
 add(EX,'show ip dhcp binding',(d,s,a,o)=>o(showBind(d)),'DHCP address bindings');
 add(EX,'show ip nat translations',(d,s,a,o)=>o(showNat(d)),'NAT translation table');
 add(EX,'show access-lists',(d,s,a,o)=>o(showAcl(d)),'Access lists');
-add(EX,'show cdp neighbors',(d,s,a,o)=>o(showCdp(d)),'Directly connected neighbours');
+add(EX,'show cdp neighbors',(d,s,a,o)=>{flag('cmd:'+d.name+':show cdp neighbors');o(d.noCdp?'% CDP is not enabled':showCdp(d))},'Directly connected neighbours');
+add(EX,'show lldp neighbors',(d,s,a,o)=>{if(!d.lldp)return o('% LLDP is not enabled');flag('lldp:'+d.name);o(showLldp(d))},'LLDP neighbours (any vendor)');
+add(EX,'show login',(d,s,a,o)=>(flag('cmd:'+d.name+':show login'),o(d.block?`     A login delay of 1 seconds is applied.\n     All successful login is logged.\n\n     Router enabled to watch for login Attacks.\n     If more than ${d.block.tries} login failures occur in ${d.block.within} seconds or less,\n     logins will be disabled for ${d.block.secs} seconds.\n\n     Router presently in ${d.quiet&&NL.S.now<d.quiet?'Quiet-Mode. Will remain in Quiet-Mode for '+Math.ceil(d.quiet-NL.S.now)+' seconds.':'Normal-Mode.'}\n     Total login failures: ${(d.lfail||[]).length}`:'     No login delay has been applied.\n     No Quiet-Mode access list has been configured.\n\n     Router NOT enabled to watch for login Attacks')),'Login protection status');
 add(EX,'show port-security interface <if>',(d,s,a,o)=>o(showPsIf(d,a[0])),'Port security on one port');
 add(EX,'show port-security address',(d,s,a,o)=>o(showPsAddr(d)),'Secure MAC addresses');
 add(EX,'show port-security',(d,s,a,o)=>{flag('cmd:'+d.name+':show port-security');o(showPs(d))},'Port security summary');
@@ -1394,12 +1472,31 @@ add(CF,'enable password <word>',(d,s,a)=>{d.enSecret=a[0]},'Password for enable'
 add(CF,'no enable secret',(d)=>{d.enSecret=''},'Remove the enable password');
 add(CF,'line vty <n> <n>',(d,s,a,o)=>{if(d.type!=='switch'&&d.type!=='l3switch'&&d.type!=='router')return o('% No VTY lines on this device');s.line='vty';s.mode='line'},'Remote login lines (SSH/Telnet)');
 add(CF,'line console <n>',(d,s)=>{s.line='con';s.mode='line'},'The console port');
+add('line','line console <n>',(d,s)=>{s.line='con'},'Switch to the console line');add('line','line vty <n> <n>',(d,s)=>{s.line='vty'},'Switch to the VTY lines');
 add('line','login local',(d,s)=>{if(s.line==='vty'){d.vty.login='local';NL.emit('cfg',d)}},'Check usernames and secrets from this device');
 add('line','login',(d,s,a,o)=>{if(s.line==='vty'){if(!d.vty.pass)o('% Login disabled on line, until \'password\' is set');d.vty.login='line'}},'Check the line password');
 add('line','no login',(d,s)=>{if(s.line==='vty')d.vty.login=null},'No login check');
 add('line','password <word>',(d,s,a)=>{if(s.line==='vty')d.vty.pass=a[0]},'Line password');
 add('line','transport input <rest>',(d,s,a,o)=>{if(s.line!=='vty')return;const w=a[0].toLowerCase().split(/\s+/);if(w.some(x=>!/^(ssh|telnet|all|none)$/.test(x)))return o('% Use ssh, telnet, all or none');d.vty.transport=w.includes('all')||w.includes('ssh')&&w.includes('telnet')?'all':w[0];NL.emit('cfg',d)},'Which protocols may log in');
-add('line','exec-timeout <rest>',()=>{},'Idle timeout');
+add('line','exec-timeout <rest>',(d,s,a,o)=>{const w=a[0].split(/\s+/).map(Number);if(w.some(isNaN)||w[0]>35791)return o('% Usage: exec-timeout <minutes> [seconds]');d.execTO=d.execTO||{};d.execTO[s.line]={m:w[0],s:w[1]||0};NL.emit('cfg',d)},'Log out an idle session after this many minutes');
+add('line','no exec-timeout',(d,s)=>{d.execTO=d.execTO||{};delete d.execTO[s.line];NL.emit('cfg',d)},'Default timeout (10 minutes)');
+add(CF,'banner motd <rest>',(d,s,a,o)=>{let t=a[0].trim();const c=t[0];if(c&&t.length>1&&t.endsWith(c)&&!/[A-Za-z0-9]/.test(c))t=t.slice(1,-1);else if(/^[A-Za-z0-9]/.test(c))return o('% Put the text between delimiter characters, for example: banner motd #Authorised users only#');d.banner=t.trim();NL.emit('cfg',d)},'Message shown before login');
+add(CF,'no banner motd',(d)=>{d.banner='';NL.emit('cfg',d)},'Remove the login banner');
+add(CF,'service password-encryption',(d)=>{d.pwEnc=true;NL.emit('cfg',d)},'Hide plain-text passwords in the config (type 7)');
+add(CF,'no service password-encryption',(d)=>{d.pwEnc=false;NL.emit('cfg',d)},'Show plain-text passwords');
+add(CF,'no ip domain-lookup',(d)=>{d.noLookup=true;NL.emit('cfg',d)},'Do not treat typos as host names');
+add(CF,'ip domain-lookup',(d)=>{d.noLookup=false;NL.emit('cfg',d)},'Treat unknown words as host names');
+add(CF,'security passwords min-length <n>',(d,s,a,o)=>{if(a[0]<1||a[0]>16)return o('% Length 1-16');d.pwMin=a[0];NL.emit('cfg',d)},'Shortest password allowed');
+add(CF,'login block-for <n> attempts <n> within <n>',(d,s,a,o)=>{d.block={secs:a[0],tries:a[1],within:a[2]};d.lfail=[];d.quiet=0;NL.emit('cfg',d)},'Stop all logins for a while after repeated failures');
+add(CF,'no login block-for',(d)=>{d.block=null;d.quiet=0;NL.emit('cfg',d)},'Turn off login blocking');
+add(CF,'ip http secure-server',(d)=>{d.https=true;NL.emit('cfg',d)},'HTTPS server (needed for RESTCONF)');add(CF,'no ip http secure-server',(d)=>{d.https=false;NL.emit('cfg',d)},'Turn off the HTTPS server');
+add(CF,'ip http authentication local',(d)=>{d.httpAuth='local'},'Check web logins against local usernames');
+add(CF,'restconf',(d,s,a,o)=>{d.restconf=true;if(!d.https)o('% RESTCONF is on, but it needs the HTTPS server too: ip http secure-server');NL.emit('cfg',d)},'Serve the YANG data model over HTTPS');add(CF,'no restconf',(d)=>{d.restconf=false;NL.emit('cfg',d)},'Turn off RESTCONF');
+add(EX,'show platform software yang-management process',(d,s,a,o)=>o(`confd            : ${d.restconf?'Running':'Not Running'}\nnesd             : ${d.restconf?'Running':'Not Running'}\nnginx            : ${d.restconf&&d.https?'Running':'Not Running'}\nrestconf         : ${d.restconf?'Running':'Not Running'}`),'Is RESTCONF running?');
+add(CF,'lldp run',(d)=>{d.lldp=true;NL.emit('cfg',d)},'Turn on LLDP (open standard neighbour discovery)');
+add(CF,'no lldp run',(d)=>{d.lldp=false;NL.emit('cfg',d)},'Turn off LLDP');
+add(CF,'no cdp run',(d)=>{d.noCdp=true;NL.emit('cfg',d)},'Turn off CDP');
+add(CF,'cdp run',(d)=>{d.noCdp=false;NL.emit('cfg',d)},'Turn on CDP');
 add('line','logging synchronous',()=>{},'Keep log messages tidy');
 add(CF,'router ospf <n>',(d,s,a,o)=>{if(d.type!=='router'&&d.type!=='l3switch')return o('% OSPF needs a router or a Layer 3 switch');if(!d.ipRouting)return o('% IP routing not enabled');
  if(!d.ospf)d.ospf={pid:a[0],rid:0,nets:[],passive:[],dio:false};else if(d.ospf.pid!==a[0])return o(`% OSPF process ${d.ospf.pid} is already running (one process in this lab)`);s.mode='router';NL.emit('cfg',d)},'Start OSPF');
@@ -1636,10 +1733,13 @@ function showEc(d){const G=new Map();for(const f of d.ifs)if(f.ec){if(!G.has(f.e
 function showBind(d){let s='IP address       Client-ID/Hardware address  Lease expiration  Type\n';for(const p of d.pools)for(const[m,ip]of Object.entries(p.leases||{}))s+=pad(N(ip),17)+pad(m,28)+pad('1 day',18)+'Automatic\n';return s}
 function showNat(d){let s='Pro  Inside global         Inside local          Outside global\n';for(const z of d.nat.statics)s+=pad(z.proto||'---',5)+pad(N(z.g)+(z.proto?':'+z.gport:''),22)+pad(N(z.in)+(z.proto?':'+z.inPort:''),22)+'---\n';for(const[k,e]of d.nat.table)s+=pad(e.proto,5)+pad(N(e.pub)+':'+k.slice(1),22)+pad(N(e.ip)+':'+(e.port||e.id),22)+N(e.dst)+'\n';return d.nat.table.size||d.nat.statics.length?s:s+'(empty: no traffic has been translated yet)'}
 function showAcl(d){const ks=Object.keys(d.acls);if(!ks.length)return 'No access lists configured.';let s='';for(const n of ks){const T=d.acls[n].type||(+n<100?'standard':'extended');s+=`${T==='standard'?'Standard':'Extended'} IP access list ${n}\n`;d.acls[n].forEach((r,i)=>{s+=`    ${(i+1)*10} ${aclLine(n,r).replace(/^access-list \S+ /,'')}${r.hits?` (${r.hits} matches)`:''}\n`})}return s}
+function showLldp(d){let s='Capability codes: (R) Router, (B) Bridge, (S) Station\n\nDevice ID           Local Intf     Hold-time  Capability      Port ID\n';let n=0;for(const f of d.ifs){const p=NL.peer(f);if(!p||!NL.linkUp(f)||!p.dev.lldp)continue;n++;const cap=p.dev.type==='router'?'R':NL.isSwitchT(p.dev.type)?'B':p.dev.type==='l3switch'?'B,R':'S';s+=pad(p.dev.name,20)+pad(f.name,15)+pad('120',11)+pad(cap,16)+p.name+'\n'}return s+`\nTotal entries displayed: ${n}`}
 function showCdp(d){let s='Device ID        Local Intrfce     Platform           Port ID\n';for(const f of d.ifs){const p=NL.peer(f);if(!p||!NL.linkUp(f))continue;s+=pad(p.dev.name,17)+pad(f.name,18)+pad(p.dev.model.split(' ')[0],19)+p.name+'\n'}return s}
+const t7=p=>{const k='dsfd;kfoA,.iyewrkldJKD';let o='08';for(let i=0;i<p.length;i++)o+=(p.charCodeAt(i)^k.charCodeAt((8+i)%k.length)).toString(16).padStart(2,'0').toUpperCase();return o};
 function runConf(d){const L=['Building configuration...','','Current configuration:','!','hostname '+d.name,'!'];
+ if(d.pwEnc)L.splice(4,0,'service password-encryption');if(d.https)L.push('ip http secure-server');if(d.httpAuth)L.push('ip http authentication local');if(d.restconf)L.push('restconf');if(d.noLookup)L.push('no ip domain-lookup');if(d.pwMin)L.push('security passwords min-length '+d.pwMin);if(d.block)L.push(`login block-for ${d.block.secs} attempts ${d.block.tries} within ${d.block.within}`);if(d.lldp)L.push('lldp run');if(d.noCdp)L.push('no cdp run');
  if(d.enSecret)L.push('enable secret 5 $1$mERr$'+btoa(d.enSecret).replace(/=/g,'').slice(0,18),'!');
- for(const[u,x]of Object.entries(d.users||{}))L.push(`username ${u}${x.priv>1?' privilege '+x.priv:''} ${x.plain?'password 0 '+x.secret:'secret 5 $1$'+btoa(x.secret).replace(/=/g,'').slice(0,16)}`);
+ for(const[u,x]of Object.entries(d.users||{}))L.push(`username ${u}${x.priv>1?' privilege '+x.priv:''} ${x.plain?(d.pwEnc?'password 7 '+t7(x.secret):'password 0 '+x.secret):'secret 5 $1$'+btoa(x.secret).replace(/=/g,'').slice(0,16)}`);
  if(d.domain)L.push('ip domain-name '+d.domain);if(d.rsa)L.push('ip ssh version 2');if(d.domain||d.rsa||Object.keys(d.users||{}).length)L.push('!');
  if(d.type==='l3switch'&&d.ipRouting)L.push('ip routing','!');
  if(d.v6route)L.push('ipv6 unicast-routing','!');
@@ -1667,7 +1767,7 @@ function runConf(d){const L=['Building configuration...','','Current configurati
  for(const r of d.r6)L.push('ipv6 route '+U6(r.p)+'/'+r.len+(r.ifName?' '+r.ifName:'')+(r.via!==undefined?' '+U6(r.via):''));
  if(d.type==='switch'&&d.gw)L.push('ip default-gateway '+N(d.gw));
  for(const n of Object.keys(d.acls)){const A=d.acls[n];if(A.type){L.push(`ip access-list ${A.type} ${n}`);for(const r of A)L.push(aclLine(n,r).replace(/^access-list \S+ /,' '))}else for(const r of A)L.push(aclLine(n,r))}
- if(d.type==='switch'||d.type==='l3switch'||d.type==='router'){const V=d.vty;L.push('!','line con 0',' logging synchronous','line vty 0 4');if(V.pass)L.push(' password '+V.pass);if(V.acl)L.push(' access-class '+V.acl+' in');L.push(V.login==='local'?' login local':V.login?' login':' no login');if(V.transport!=='all')L.push(' transport input '+V.transport)}
+ if(d.type==='switch'||d.type==='l3switch'||d.type==='router'){const V=d.vty;const TO=d.execTO||{},eto=k=>TO[k]?[` exec-timeout ${TO[k].m} ${TO[k].s}`]:[];if(d.banner)L.push(`banner motd ^C${d.banner}^C`);L.push('!','line con 0',...eto('con'),' logging synchronous','line vty 0 4',...eto('vty'));if(V.pass)L.push(d.pwEnc?' password 7 '+t7(V.pass):' password '+V.pass);if(V.acl)L.push(' access-class '+V.acl+' in');L.push(V.login==='local'?' login local':V.login?' login':' no login');if(V.transport!=='all')L.push(' transport input '+V.transport)}
  L.push('!','end');return L.join('\n')}
 
 /* ---------- ping / traceroute ---------- */
@@ -1731,6 +1831,12 @@ async function hostCmd(d,line,o){const t=line.trim().split(/\s+/);const c=(t[0]|
   const r=await NL.resolve(d,t[1]);if(r.err){flag('nslookup-fail');return o(r.err==='nx'?`*** ${N(d.dns)} can't find ${t[1]}: Non-existent domain`:'DNS request timed out.\n    timeout was 2 seconds.')}
   return o(`Name:    ${t[1]}\nAddress:  ${N(r.ip)}`)}
  if(c==='arp'){flagCmd();if(/^-d$/i.test(t[1]||'')){d.arp.clear();return o('')}if(!d.arp.size)return o('No ARP Entries Found.');let s=`\nInterface: ${N(f.ip)} --- 0x${f.name==='wlan0'?'c':'b'}\n  Internet Address      Physical Address      Type\n`;for(const[ip,e]of d.arp)s+='  '+pad(N(ip),22)+pad(e.mac.replace(/:/g,'-'),22)+'dynamic\n';return o(s)}
+ if(c==='curl'&&(/\s-(k|u|X|d|H|-data|-insecure|-user|-request|-header)\b/.test(' '+line)||/https:\/\//i.test(line))){const T=[];line.replace(/'([^']*)'|"((?:[^"\\]|\\.)*)"|(\S+)/g,(m0,a1,a2,a3)=>{T.push(a1!==undefined?a1:a2!==undefined?a2.replace(/\\"/g,'"'):a3)});
+  const O={method:'GET'};let url='',k=false;for(let i=1;i<T.length;i++){const x=T[i];if(x==='-k'||x==='--insecure')k=true;else if(x==='-u'||x==='--user')O.auth=T[++i];else if(x==='-X'||x==='--request')O.method=T[++i];else if(x==='-H'||x==='--header')i++;else if(x==='-d'||x==='--data'||x==='--data-raw'){O.body=T[++i];if(O.method==='GET')O.method='POST'}else if(x==='-i'||x==='-s'||x==='-v'){}else url=x}
+  if(!url)return o('curl: no URL specified');if(/^https:/i.test(url)&&!k)return o('curl: (60) SSL certificate problem: self-signed certificate\nThe device uses a self-signed certificate. In a lab, add -k to skip the check.');
+  const r=await NL.http(d,url,O);if(r.err)return o(r.err==='refused'?`curl: (7) Failed to connect to ${url.split('/')[2]} port ${/^https/i.test(url)?443:80}: Connection refused`:r.err==='timeout'?'curl: (28) Connection timed out':`curl: (6) Could not resolve host or no route (${r.err})`);
+  if(r.json!==undefined)return o(`HTTP/1.1 ${r.status} ${({200:'OK',204:'No Content',400:'Bad Request',401:'Unauthorized',403:'Forbidden',404:'Not Found',405:'Method Not Allowed'})[r.status]||''}\nContent-Type: application/yang-data+json\n`+(r.json===null?'':'\n'+JSON.stringify(r.json,null,2)));
+  return o(`HTTP/1.1 ${r.status||200}\n\n<html><title>${r.title}</title><body>${r.body}</body></html>`)}
  if(c==='curl'||c==='start'){if(!t[1])return o('Usage: curl <url>');const r=await NL.http(d,t[1]);if(r.ok&&r.app){const A=r.app;return o(A.kind==='login'?(A.ok?`HTTP ${r.status}: signed in as ${A.as} (${A.role})`:`HTTP ${r.status}: sign-in page`+(A.user!==undefined?' - wrong username or password':''))+(A.sql?'\n<!-- debug SQL: '+A.sql+' -->':'')+(A.err?'\n'+A.err:''):A.kind==='search'?`<h2>Results for ${A.encoded?A.q.replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])):A.q}</h2>\n`+A.hits.map(h=>'<li>'+h+'</li>').join('\n'):`<html><title>${r.title}</title><body>${r.body}</body></html>`)}if(r.err)return o(`curl: (${r.err==='nx'?6:7}) ${r.err==='nx'?'Could not resolve host':r.err==='refused'?'Connection refused':r.err==='nodns'?'No DNS server set':'Failed to connect: timed out'}`);
   return o(`<html><title>${r.title}</title>\n<body>${r.body}</body></html>`)}
  return o(`'${t[0]}' is not recognized as an internal or external command. Type help.`)}
@@ -1743,12 +1849,12 @@ async function vtyCmd(d,kind,args,o){const s=sess(d);let user='',host='';
  const r=await NL.vtyOpen(d,ip,kind);
  if(r.err)return o(kind==='ssh'?`ssh: connect to host ${host} port ${port}: ${r.err==='noroute'?'Network is unreachable':'Connection timed out'}`:`Could not open connection to the host, on port ${port}: Connect failed`);
  if(!r.ok){flag('vtyfail:'+d.name+':'+kind);const M={refused:kind==='ssh'?'Connection refused':'Connect failed: connection refused',nokeys:'Connection refused (the device has no RSA keys yet, so its SSH server is off)',
-   nologin:'Connection closed by remote host (its VTY lines need "login local" for SSH)',nousers:'Permission denied (the device has no local usernames)',acl:'Connection refused (an access-class on its VTY lines does not allow your address)',nopass:'Password required, but none set'};
+   nologin:'Connection closed by remote host (its VTY lines need "login local" for SSH)',nousers:'Permission denied (the device has no local usernames)',acl:'Connection refused (an access-class on its VTY lines does not allow your address)',nopass:'Password required, but none set',quiet:'Connection refused (the device is in Quiet-Mode after too many failed logins)'};
   return o(kind==='ssh'?`ssh: connect to host ${host} port ${port}: ${M[r.why]||'Connection refused'}`:`\n${M[r.why]||'Connection refused'}\n\nConnection to host lost.`)}
  const t=r.dev;if(!t)return o('Connection closed.');
  const open=u=>{s.remote={dev:t,ip:host,kind,s:{mode:u&&u.priv>=15?'priv':'user',ifs:[],pool:null,vlan:null,hist:[],busy:false,vty:true}};flag(kind+':'+d.id+'>'+t.id);
-  o(`\n${kind==='ssh'?'Encrypted (SSH 2.0) session':'Telnet session (sent in clear text)'} to ${t.name}. Type exit to disconnect.\n`)};
- const pw=(who,ok)=>{s.await={prompt:who,secret:true,fn:(l,o)=>{if(ok(l))return;o(kind==='ssh'?'Permission denied, please try again.':'% Login invalid')}}};
+  o(`\n${kind==='ssh'?'Encrypted (SSH 2.0) session':'Telnet session (sent in clear text)'} to ${t.name}. Type exit to disconnect.\n`+(t.banner?'\n'+t.banner+'\n':''))};
+ const pw=(who,ok)=>{s.await={prompt:who,secret:true,fn:(l,o)=>{if(ok(l))return;NL.loginFail(t,{src:(d.ifs.find(x=>x.ip)||{ip:0}).ip});o(kind==='ssh'?'Permission denied, please try again.':'% Login invalid')}}};
  if(r.login==='local'){if(kind==='ssh')return pw(`${user}@${host}'s password: `,l=>{const u=t.users[user];if(u&&u.secret===l){open(u);return true}});
   s.await={prompt:'Username: ',fn:(u1,o)=>{user=u1;pw('Password: ',l=>{const u=t.users[user];if(u&&u.secret===l){open(u);return true}})}};return}
  if(r.login==='line')return pw('Password: ',l=>{if(l===t.vty.pass){open(null);return true}});
@@ -1767,6 +1873,7 @@ function run(d,line,o,inner,so){let s=so;if(!s){const A=act(d);if(A.s.await){con
  for(const c of cands){const r=match(c,toks,d);if(r.args){d.saved=false;return c.fn(d,s,r.args,o)}if(r.inc&&r.fail>=toks.length)inc=true;if(r.fail>best)best=r.fail}
  if(s.mode==='priv'||s.mode==='user'){const w=toks[0].toLowerCase();if(s.mode==='user'&&['configure','show','copy','write'].some(k=>k.startsWith(w))&&w.length>1){if(w.startsWith('sh')||w.startsWith('show')){}else return o('% Use "enable" first to reach privileged mode (#).')}}
  if(inc)return o('% Incomplete command.');
+ if((s.mode==='user'||s.mode==='priv')&&toks.length===1&&best<=0&&!d.noLookup&&/^[a-z][\w-]*$/i.test(toks[0])){flag('lookup:'+d.name);return o(`Translating "${toks[0]}"...domain server (255.255.255.255)\n% Bad IP address or host name\n% Unknown command or computer name, or unable to find computer address\n(this took 30 seconds on a real device: "no ip domain-lookup" stops it)`)}
  const pos=toks.slice(0,Math.max(0,best)).join(' ').length+(best>0?1:0);
  return o(' '.repeat(promptOf(d,s).length+pos)+'^\n% Invalid input detected at \'^\' marker.')}
 function help(d,line,s){s=s||sess(d);const toks=line.trim().replace(/\?$/,'').split(/\s+/).filter(Boolean);const partial=!/\s\?$/.test(line)&&!/^\?$/.test(line.trim());
@@ -2336,8 +2443,8 @@ function qualityOf(q){return q==='low'?{scale:.7,msaa:false,bloom:false,shadow:1
 NL.S.hop=SPEEDS[CFG.speed]||.38;
 
 function settle(sec){const h=S.hop;S.hop=.01;S.capOff=true;for(let i=0;i<sec*40;i++)NL.tick(.025);S.hop=h;S.capOff=false;S.vis=[];S.cap=[];S.log=[]}
-function loadMission(id){const m=SC.MISSIONS.find(x=>x.id===id)||SC.MISSIONS[SC.MISSIONS.length-1];st.mission=m;st.hintI=Math.min(m.hints.length,XP.hints[m.id]||0);st.hintShown=st.hintI>0;st.done=false;
- SC.build();settle(6);m.setup();settle(.3);for(const d of S.devs){d.term=[];d.sess=null;d.browser=null}
+function loadMission(id){const m=SC.MISSIONS.find(x=>x.id===id)||SC.MISSIONS[SC.MISSIONS.length-1];st.mission=m;st.hintI=m.id==='fix'?0:Math.min(m.hints.length,XP.hints[m.id]||0);st.hintShown=st.hintI>0;st.done=false;
+ SC.build();settle(6);if(m.setup)m.setup();settle(.3);for(const d of S.devs){d.term=[];d.sess=null;d.browser=null}
  S.flags={};st.pending=null;closePanel();WORLD.build();renderTicket();drawBoard();toast(`Mission: ${m.title}`,'info');
  const spawn=m.spawn||[21.5,1.65,7.2];st.pos=spawn.slice();st.yaw=-Math.PI/2;st.pitch=-.05;store.set('last',id)}
 NL.on((type)=>{if(type==='links'){needCables=true;drawBoardSoon()}if(type==='cfg'||type==='dhcp'||type==='flags')checkSoon();if(type==='rename')renderTicket()});
@@ -2370,7 +2477,7 @@ function toggleBag(on){const el=$('#bag');on=on===undefined?el.hidden:on;if(on&&
  el.innerHTML=`<div class="bagw"><header><h2>Equipment bag</h2><span class="mut">${TOOLS.length} items</span><button class="x" id="bagx" aria-label="Close">✕</button></header><div class="bagl">${TOOLS.map(([k,n,h,dsc],i)=>`<button class="bi ${st.tool===k?'on':''}" data-t="${k}"><svg class="ico"><use href="#i-${k}"/></svg><span class="bt"><b>${esc(h[0].toUpperCase()+h.slice(1))}</b><span>${esc(dsc)}</span></span><kbd>${i+1}</kbd></button>`).join('')}</div><p class="note">Press B to open the bag, 1 to ${TOOLS.length} to pick an item.</p></div>`;
  $('#bagx').onclick=()=>toggleBag(false);$$('#bag .bi').forEach(b=>b.onclick=()=>{setTool(b.dataset.t);toast(TOOLS.find(t=>t[0]===b.dataset.t)[2]+' in hand.')})}
 $$('#hotbar .slot[data-t]').forEach(b=>b.onclick=e=>{e.stopPropagation();setTool(b.dataset.t)});setTool('hand');
-const anyOverlay=()=>st.panel||st.mapOpen||st.capOpen||st.aiOpen||!st.started||!$('#missions').hidden||!$('#settings').hidden||!$('#bag').hidden||!!$('#lab')&&!$('#lab').hidden;
+const anyOverlay=()=>st.panel||st.mapOpen||st.capOpen||st.aiOpen||!st.started||!$('#missions').hidden||!$('#settings').hidden||!$('#bag').hidden||!!$('#lab')&&!$('#lab').hidden||!!$('#drill')&&!$('#drill').hidden;
 function lock(){if(anyOverlay()||st.touch)return;audio();try{const p=cv.requestPointerLock&&cv.requestPointerLock({unadjustedMovement:false});if(p&&p.catch)p.catch(()=>{st.noLock=true})}catch(e){st.noLock=true}}
 document.addEventListener('pointerlockchange',()=>{st.locked=document.pointerLockElement===cv;$('#app').classList.toggle('locked',st.locked);if(!st.locked)st.keys={}});
 document.addEventListener('pointerlockerror',()=>{st.noLock=true;toast('Mouse lock is blocked here: drag to look, click to use.','info')});
@@ -2381,7 +2488,7 @@ cv.addEventListener('contextmenu',e=>e.preventDefault());
 function look(dx,dy){const s=.0022*CFG.sens;st.yaw+=dx*s;st.pitch-=dy*s*(CFG.invert?-1:1);st.pitch=Math.max(-1.45,Math.min(1.45,st.pitch))}
 const typing=()=>{const a=document.activeElement;return a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT'||a.isContentEditable)};
 window.addEventListener('keydown',e=>{if(typing()){if(e.key==='Escape')document.activeElement.blur();return}const k=e.key.toLowerCase();
- if(k==='escape'){if($('#lab')&&!$('#lab').hidden)$('#lab').hidden=true;else if(!$('#bag').hidden)toggleBag(false);else if(st.panel)closePanel();else if(st.socOpen)toggleSoc(false);else if(st.mapOpen)toggleMap(false);else if(st.capOpen)toggleCap(false);else if(st.aiOpen)toggleAi(false);else if(!$('#missions').hidden)$('#missions').hidden=true;else if(!$('#settings').hidden)$('#settings').hidden=true;return}
+ if(k==='escape'){if($('#drill')&&!$('#drill').hidden)$('#drill').hidden=true;else if($('#lab')&&!$('#lab').hidden)$('#lab').hidden=true;else if(!$('#bag').hidden)toggleBag(false);else if(st.panel)closePanel();else if(st.socOpen)toggleSoc(false);else if(st.mapOpen)toggleMap(false);else if(st.capOpen)toggleCap(false);else if(st.aiOpen)toggleAi(false);else if(!$('#missions').hidden)$('#missions').hidden=true;else if(!$('#settings').hidden)$('#settings').hidden=true;return}
  if(!st.started)return;
  if(k==='o'){toggleSoc();return}if(k==='m'){toggleMap();return}if(k==='p'){toggleCap();return}if(k==='h'){toggleAi();return}
  if(k==='b'){toggleBag();return}
@@ -2467,7 +2574,7 @@ const CHIPS={router:['enable','configure terminal','show ip interface brief','sh
  switch:['enable','configure terminal','show vlan brief','show interfaces status','show interfaces trunk','show mac address-table','show cdp neighbors','?'],
  host:['ipconfig','ipconfig /renew','ping 10.0.10.1','ping 8.8.8.8','tracert 8.8.8.8','nslookup intranet.moosa.local','arp -a','help']};
 function termTab(d,B){if(isNetDev(d)&&!d.con){B.innerHTML=`<div class="nocon"><svg class="ico"><use href="#i-console"/></svg><h3>No console session</h3><p>${esc(d.name)} has no screen or keyboard. Take the <b>console cable (5)</b> from your bag and click ${esc(d.name)}: a terminal opens on your laptop.</p><p class="mut">Already set up SSH? Log in from a PC instead: <code>ssh -l admin ${esc(NL.l3ifs(d).filter(f=>f.ip).map(f=>N(f.ip))[0]||'its-ip')}</code></p></div>`;return}
- const s=CLI.sess(d);if(!d.term||!d.term.length){d.term=s.mode==='host'?['Microsoft Windows [Version 10.0.22631]','(c) Microsoft Corporation. All rights reserved.','','Type help for a list of commands.','']:[`${d.name} con0 is now available`,'','Press RETURN to get started.','',`Type ? at any point to list the commands you can use.`,'']}
+ const s=CLI.sess(d);if(!d.term||!d.term.length){d.term=s.mode==='host'?['Microsoft Windows [Version 10.0.22631]','(c) Microsoft Corporation. All rights reserved.','','Type help for a list of commands.','']:[...(d.banner?[d.banner,'']:[]),`${d.name} con0 is now available`,'','Press RETURN to get started.','',`Type ? at any point to list the commands you can use.`,'']}
  const A=CLI.act(d),chips=CHIPS[A.s.mode==='host'?'host':A.d.type]||[];
  B.innerHTML=`<div class="term">${isNetDev(d)?`<div class="putty">PuTTY · Serial COM3 · 9600 baud · ${esc(d.name)}</div>`:''}<pre id="tscroll"></pre><div class="tline"><span id="tprompt"></span><input id="tin" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Command"></div></div>
  <div class="chips">${chips.map(c=>`<button data-c="${esc(c)}">${esc(c)}</button>`).join('')}<button class="ai" id="tExplain">Ask the mentor about this</button></div>`;
@@ -2699,30 +2806,30 @@ $$('#aiq button').forEach(b=>b.onclick=()=>askAi(b.textContent));
 
 /* ---------- missions ---------- */
 function renderTicket(){const m=st.mission;if(!m){$('#ticket').hidden=true;return}$('#ticket').hidden=false;const X=trOf(m);const g=m.goals.map(([t,f],i)=>({t:X?X.goals[i]:t,ok:!!safe(f)}));const n=g.filter(x=>x.ok).length;
- $('#ticket').innerHTML=`<div class="tk-h"><span class="tk-l">${esc(X?X.lvl:m.lvl)}</span><span class="tk-n">${m.goals.length?`<span class="tk-xp" title="XP for closing this ticket">${prog[m.id]?'Solved':rewardOf(m)+' XP'}</span>`+n+'/'+m.goals.length:''}</span></div><h3>${esc(X?X.title:m.title)}</h3>${CFG.lang!=='en'&&!X?`<p class="tk-tr">${st.trBusy===m.id?T('Translating this ticket…'):sample?'':T('Ticket text is in English here (translation needs the Claude version).')}</p>`:''}<p class="tk-s">${esc(X?X.story:m.story)}</p>
- <ol>${g.map((x,i)=>`<li class="${x.ok?'ok':i===g.findIndex(y=>!y.ok)?'cur':''}">${esc(x.t)}</li>`).join('')}</ol><div class="tk-b"><button id="tkHint" ${st.hintI>=m.hints.length?'disabled':''}>${st.hintI>=m.hints.length?'All hints shown':`Hint ${st.hintI+1} of ${m.hints.length}${m.goals.length&&!prog[m.id]?` · −${hintCost(st.hintI)} XP`:''} (G)`}</button><button id="tkAi">Ask mentor (H)</button>${m.id==='sandbox'?'<button id="tkLab">Lab: add, save, load (L)</button>':''}<button id="tkAll">Missions</button></div><div class="tk-hint" id="tkHintT" ${st.hintI?'':'hidden'}>${(X?X.hints:m.hints).slice(0,st.hintI).map((h,i)=>`<p><b>${T('Hint')} ${i+1}</b>${esc(h)}</p>`).join('')}</div>`;
+ $('#ticket').innerHTML=`<div class="tk-h"><span class="tk-l">${esc(X?X.lvl:m.lvl)}</span><span class="tk-n">${m.goals.length?`<span class="tk-xp" title="XP for closing this ticket">${m.id==='fix'?Math.max(10,30-10*st.hintI)+' XP':prog[m.id]?'Solved':rewardOf(m)+' XP'}</span>`+n+'/'+m.goals.length:''}</span></div><h3>${esc(X?X.title:m.title)}</h3>${CFG.lang!=='en'&&!X?`<p class="tk-tr">${st.trBusy===m.id?T('Translating this ticket…'):sample?'':T('Ticket text is in English here (translation needs the Claude version).')}</p>`:''}<p class="tk-s">${esc(X?X.story:m.story)}</p>
+ <ol>${g.map((x,i)=>`<li class="${x.ok?'ok':i===g.findIndex(y=>!y.ok)?'cur':''}">${esc(x.t)}</li>`).join('')}</ol><div class="tk-b"><button id="tkHint" ${st.hintI>=m.hints.length?'disabled':''}>${st.hintI>=m.hints.length?'All hints shown':`Hint ${st.hintI+1} of ${m.hints.length}${m.id==='fix'?' · −10 XP':m.goals.length&&!prog[m.id]?` · −${hintCost(st.hintI)} XP`:''} (G)`}</button><button id="tkAi">Ask mentor (H)</button>${m.id==='sandbox'?'<button id="tkLab">Lab: add, save, load (L)</button>':''}<button id="tkAll">Missions</button></div><div class="tk-hint" id="tkHintT" ${st.hintI?'':'hidden'}>${(X?X.hints:m.hints).slice(0,st.hintI).map((h,i)=>`<p><b>${T('Hint')} ${i+1}</b>${esc(h)}</p>`).join('')}</div>`;
  $('#tkHint').onclick=showHint;$('#tkAi').onclick=()=>toggleAi(true);$('#tkAll').onclick=openMissions;if($('#tkLab'))$('#tkLab').onclick=openLab;$('#ticket').classList.toggle('min',!!st.tkMin);$('#ticket').dir=X&&LANGS[CFG.lang].rtl?'rtl':'ltr';if(CFG.lang!=='en'&&!X)translateMission(m);
- if(m.goals.length&&n===m.goals.length&&!st.done){st.done=true;const first=!XP.paid[m.id],gain=first?rewardOf(m):0,r0=rankOf(XP.total).name;if(first){XP.total+=gain;XP.paid[m.id]=gain;store.set('xp',XP);xpBadge()}const r1=rankOf(XP.total).name;prog[m.id]=true;store.set('progress',prog);sfx('done');$('#win').hidden=false;
-  const next=SC.MISSIONS[SC.MISSIONS.indexOf(m)+1];$('#win').innerHTML=`<div class="wcard"><div class="badge">✓</div><h2>Ticket closed</h2><p>${esc(m.title)}: every check passed.</p><div class="wxp">${first?`<b>+${gain} XP</b>${spentOn(m.id)?`<span>${BASE_XP} minus ${spentOn(m.id)} for hints</span>`:'<span>No hints used</span>'}`:'<span>Already solved: no new XP</span>'}${r1!==r0?`<em>Promoted: ${esc(r1)}</em>`:''}</div><div class="row">${next?`<button class="pri" id="wNext">Next: ${esc(next.title)}</button>`:''}<button id="wStay">Keep exploring</button></div></div>`;
+ if(m.goals.length&&n===m.goals.length&&!st.done){st.done=true;const rep=m.id==='fix';const first=rep||!XP.paid[m.id],gain=rep?Math.max(10,30-10*st.hintI):first?rewardOf(m):0,r0=rankOf(XP.total).name;if(rep){XP.fixes=(XP.fixes||0)+1;XP.total+=gain;XP.paid.fix=(XP.paid.fix||0)+gain;store.set('xp',XP);xpBadge()}else if(first){XP.total+=gain;XP.paid[m.id]=gain;store.set('xp',XP);xpBadge()}const r1=rankOf(XP.total).name;prog[m.id]=true;store.set('progress',prog);sfx('done');$('#win').hidden=false;
+  const next=rep?m:SC.MISSIONS[SC.MISSIONS.indexOf(m)+1];$('#win').innerHTML=`<div class="wcard"><div class="badge">✓</div><h2>Ticket closed</h2><p>${esc(m.title)}: every check passed.</p><div class="wxp">${rep?`<b>+${gain} XP</b><span>Faults fixed so far: ${XP.fixes}</span>`:first?`<b>+${gain} XP</b>${spentOn(m.id)?`<span>${BASE_XP} minus ${spentOn(m.id)} for hints</span>`:'<span>No hints used</span>'}`:'<span>Already solved: no new XP</span>'}${r1!==r0?`<em>Promoted: ${esc(r1)}</em>`:''}</div><div class="row">${next?`<button class="pri" id="wNext">${rep?'Next fault':'Next: '+esc(next.title)}</button>`:''}<button id="wStay">Keep exploring</button></div></div>`;
   if(document.pointerLockElement)document.exitPointerLock();const nb=$('#wNext');if(nb)nb.onclick=()=>{$('#win').hidden=true;loadMission(next.id)};$('#wStay').onclick=()=>{$('#win').hidden=true}}}
-function showHint(){const m=st.mission;if(!m||!m.hints.length||st.hintI>=m.hints.length)return;st.hintI++;XP.hints[m.id]=Math.max(XP.hints[m.id]||0,st.hintI);store.set('xp',XP);st.hintShown=true;st.tkMin=false;renderTicket()}
+function showHint(){const m=st.mission;if(!m||!m.hints.length||st.hintI>=m.hints.length)return;st.hintI++;if(m.id!=='fix')XP.hints[m.id]=Math.max(XP.hints[m.id]||0,st.hintI);store.set('xp',XP);st.hintShown=true;st.tkMin=false;renderTicket()}
 const CAREER=[
  {job:'Help Desk Technician',ids:['m1','m2','m5','m6'],skills:['Cabling and link lights','IOS CLI basics','DNS troubleshooting','Wi-Fi setup']},
  {job:'Network Technician',ids:['m3','m8','m11','m9','m10'],skills:['VLANs and access ports','Fiber and 802.1Q trunks','Straight vs crossover','Port security','SSH management']},
- {job:'Network Engineer',ids:['m4','m12','m13','m14','m15','m18'],skills:['Static routing and PAT','OSPF single area','Router-on-a-stick','Spanning tree','EtherChannel (LACP)','HSRP first-hop redundancy']},
- {job:'Senior Network Engineer',ids:['m7','m16','m17','m19','m20'],skills:['Standard and extended ACLs','Named ACLs and VTY access','Static NAT and port forwarding','IPv6 addressing and SLAAC','IPv6 static routing']},
- {job:'Network Security Engineer',ids:['m21','m22','m23','m24'],skills:['DHCP snooping','Dynamic ARP Inspection','Syslog and NTP','SNMP hardening']},
+ {job:'Network Engineer',ids:['m4','m12','m13','m14','m15','m18','m30'],skills:['Static routing and PAT','OSPF single area','Router-on-a-stick','Spanning tree','EtherChannel (LACP)','HSRP first-hop redundancy','LLDP neighbour discovery']},
+ {job:'Senior Network Engineer',ids:['m7','m16','m17','m19','m20','m31'],skills:['Standard and extended ACLs','Named ACLs and VTY access','Static NAT and port forwarding','IPv6 addressing and SLAAC','IPv6 static routing','RESTCONF and JSON automation']},
+ {job:'Network Security Engineer',ids:['m21','m22','m23','m24','m29'],skills:['DHCP snooping','Dynamic ARP Inspection','Syslog and NTP','SNMP hardening','Device hardening']},
  {job:'SOC Analyst',ids:['m25','m26'],skills:['Threat map triage','Firewall rule order','Log hunting','Incident containment']},
  {job:'Penetration Tester',ids:['m27','m28'],skills:['SQL injection testing','Cross-site scripting testing','Secure code fixes','Retesting a fix']}];
 const UNLOCK=.6;
 function careerState(){let open=true;return CAREER.map((c,i)=>{const done=c.ids.filter(id=>prog[id]).length;const st2={...c,i,done,total:c.ids.length,open,complete:done===c.ids.length};open=open&&done/c.ids.length>=UNLOCK;return st2})}
-function careerHtml(){const C=careerState();const cur=C.filter(c=>c.open).pop();const solved=SC.MISSIONS.filter(m=>m.id!=='sandbox'&&prog[m.id]).length,total=SC.MISSIONS.length-1;
+function careerHtml(){const C=careerState();const cur=C.filter(c=>c.open).pop();const solved=SC.MISSIONS.filter(m=>m.id!=='sandbox'&&m.id!=='fix'&&prog[m.id]).length,total=SC.MISSIONS.length-2;
  const card=(id)=>{const m=SC.MISSIONS.find(x=>x.id===id);const i=SC.MISSIONS.indexOf(m);return `<button class="mcard ${prog[id]?'done':''} ${st.mission===m?'cur':''}" data-id="${id}"><span class="mn">${i+1}</span><span class="ml">${esc(m.lvl)}</span><b>${esc(m.title)}</b>${prog[id]?'<span class="mdone">Solved</span>':''}</button>`};
  return `<div class="crec"><div><span class="mut">Current job</span><b>${esc(cur.job)}</b></div><div><span class="mut">Tickets solved</span><b>${solved} / ${total}</b></div><div><span class="mut">Experience</span><b>${XP.total} XP</b></div><button class="sm" id="cskills">Copy skills summary</button></div>`+
  C.map(c=>`<section class="chap ${c.open?'':'locked'} ${c.complete?'complete':''}"><header><span class="cn">${c.i+1}</span><div><h3>${esc(c.job)}</h3><div class="cbar"><i style="width:${Math.round(100*c.done/c.total)}%"></i></div></div><span class="cp">${c.complete?'Promoted ✓':c.done+' / '+c.total}</span></header>
   <div class="skills">${c.skills.map(k=>`<span>${esc(k)}</span>`).join('')}</div>
   ${c.open?`<div class="mgrid">${c.ids.map(card).join('')}</div>`:(()=>{const b=C.find(x=>x.i<c.i&&x.done/x.total<UNLOCK);return `<p class="mut lockmsg">🔒 Solve ${Math.ceil(b.total*UNLOCK)-b.done} more ticket(s) as ${esc(b.job)} to unlock this job.</p>`})()}</section>`).join('')}
-function skillsSummary(){const C=careerState();return `Hands-on network lab record (NetLab)\nTickets solved: ${SC.MISSIONS.filter(m=>m.id!=='sandbox'&&prog[m.id]).length}/${SC.MISSIONS.length-1} · ${XP.total} XP · Rank: ${rankOf(XP.total).name}\n`+C.map(c=>`\n${c.job} (${c.done}/${c.total})\n`+c.ids.map(id=>{const m=SC.MISSIONS.find(x=>x.id===id);return `  [${prog[id]?'x':' '}] ${m.lvl}: ${m.title}`}).join('\n')).join('\n')}
+function skillsSummary(){const C=careerState();return `Hands-on network lab record (NetLab)\nTickets solved: ${SC.MISSIONS.filter(m=>m.id!=='sandbox'&&m.id!=='fix'&&prog[m.id]).length}/${SC.MISSIONS.length-2} · ${XP.total} XP · Rank: ${rankOf(XP.total).name}\n`+C.map(c=>`\n${c.job} (${c.done}/${c.total})\n`+c.ids.map(id=>{const m=SC.MISSIONS.find(x=>x.id===id);return `  [${prog[id]?'x':' '}] ${m.lvl}: ${m.title}`}).join('\n')).join('\n')}
 const PEOPLE={sara:{name:'Sara',role:'Front desk',who:['Front desk','Lobby','Lounge'],idle:['The visitors keep asking for the Wi-Fi password. I just point at the sign.','If the reception PC goes quiet again, I will call you first.','The printer by the lobby is the one everybody fights over.']},
  ayesha:{name:'Ayesha',role:'Teacher, staff office',who:['Staff office','Staff','Everyone'],idle:['I teach Grade 10 physics. I only notice the network when it is broken.','Is it normal that my PC has two addresses now? One of them is very long.','Thank you for the help last time. The exam portal loaded first try.']},
  nadia:{name:'Mrs. Nadia',role:'Principal',who:['Principal','Auditor'],idle:['Parents judge the school by the website. Keep it up, please.','Anything that touches student data goes through me first.','I sign the permission letters. Test only what the letter says.']},
@@ -2829,9 +2936,36 @@ function openLab(){if(document.pointerLockElement)document.exitPointerLock();let
  $('#labPaste').onclick=()=>{try{labApply(labDecode(JSON.parse($('#labTxt').value)));toast('Network loaded.','ok');el.hidden=true}catch(e){toast('Could not load: '+(e.message||'bad text'),'err')}};
  $('#labReset').onclick=()=>{loadMission('sandbox');for(const k in MAPPOS)if(!MAPPOS0[k])delete MAPPOS[k];el.hidden=true;toast('The office is back to its starting state.')}}
 
+/* ---------- subnetting drill ---------- */
+const ip4=n=>[n>>>24,(n>>>16)&255,(n>>>8)&255,n&255].join('.');const p4=s=>s.split('.').reduce((a,x)=>(a*256+(+x))>>>0,0);const mk=l=>l?(0xffffffff<<(32-l))>>>0:0;
+const rnd=(a,b)=>a+Math.floor(Math.random()*(b-a+1));
+function rIp(){const k=rnd(0,2);return k===0?p4(`10.${rnd(0,255)}.${rnd(0,255)}.${rnd(1,254)}`):k===1?p4(`172.${rnd(16,31)}.${rnd(0,255)}.${rnd(1,254)}`):p4(`192.168.${rnd(0,255)}.${rnd(1,254)}`)}
+function why(ip,l){const o=Math.floor((l-1)/8),m=(mk(l)>>>(24-8*o))&255,blk=256-m,v=(ip>>>(24-8*o))&255,lo=Math.floor(v/blk)*blk;
+ return `/${l} = ${ip4(mk(l))}. The interesting octet is octet ${o+1} (mask ${m}), so the block size is 256 − ${m} = ${blk}. ${v} falls in the block ${lo}–${lo+blk-1}.`}
+function drillQ(){const t=rnd(0,7),l=t===2||t===6?rnd(18,30):rnd(17,30),ip=rIp(),net=(ip&mk(l))>>>0,bc=(net|(~mk(l)>>>0))>>>0,hosts=2**(32-l)-2,cidr=`${ip4(ip)}/${l}`;
+ switch(t){case 0:return{q:`Network address of ${cidr}?`,a:ip4(net),why:why(ip,l)};case 1:return{q:`Broadcast address of ${cidr}?`,a:ip4(bc),why:why(ip,l)};
+  case 2:return{q:`How many usable hosts in a /${l}?`,a:String(hosts),why:`2^(32 − ${l}) − 2 = 2^${32-l} − 2 = ${hosts}. Two addresses go to the network and broadcast.`};
+  case 3:return{q:`First usable host in ${cidr}?`,a:ip4(net+1),why:why(ip,l)+' The first host is the network address + 1.'};
+  case 4:return{q:`Last usable host in ${cidr}?`,a:ip4(bc-1),why:why(ip,l)+' The last host is the broadcast address − 1.'};
+  case 5:{const n=rnd(3,2000);let p=30;while(2**(32-p)-2<n)p--;return{q:`Smallest subnet (prefix) that fits ${n} hosts? Answer like /24`,a:'/'+p,why:`/${p} gives ${2**(32-p)-2} usable hosts; /${p+1} gives only ${2**(31-p)-2}.`}}
+  case 6:return{q:`Write /${l} as a dotted mask.`,a:ip4(mk(l)),why:`${l} ones followed by ${32-l} zeros = ${ip4(mk(l))}.`};
+  default:{const same=Math.random()<.5;const o=same?(net+rnd(1,Math.max(1,hosts))):((bc+1+rnd(0,200))>>>0);return{q:`Are ${ip4(ip)} and ${ip4(o)} in the same subnet with /${l}? (yes / no)`,a:((o&mk(l))>>>0)===net?'yes':'no',why:why(ip,l)+` ${ip4(o)} is in ${ip4((o&mk(l))>>>0)}/${l}.`}}}}
+const DR={i:0,score:0,qs:[],t0:0,ans:null};
+function openDrill(){if(document.pointerLockElement)document.exitPointerLock();let el=$('#drill');if(!el){el=document.createElement('section');el.id='drill';el.className='ov2';$('#app').appendChild(el)}el.hidden=false;DR.i=0;DR.score=0;DR.qs=Array.from({length:10},drillQ);DR.t0=performance.now();DR.ans=null;drawDrill()}
+function drawDrill(){const el=$('#drill'),best=store.get('drill',null);
+ if(DR.i>=DR.qs.length){const secs=Math.round((performance.now()-DR.t0)/1000);const nb=!best||DR.score>best.score||DR.score===best.score&&secs<best.secs;if(nb)store.set('drill',{score:DR.score,secs});
+  el.innerHTML=`<div class="mwrap sm"><header><h2>Subnetting drill</h2><button class="x" id="dclose" aria-label="Close">✕</button></header><div class="dres"><b>${DR.score} / 10</b><span>${secs} seconds${nb?' · new personal best':best?` · best ${best.score}/10 in ${best.secs} s`:''}</span></div><div class="row"><button class="pri" id="dagain">Another round</button></div></div>`;
+  $('#dclose').onclick=()=>el.hidden=true;$('#dagain').onclick=openDrill;return}
+ const Q=DR.qs[DR.i];el.innerHTML=`<div class="mwrap sm"><header><h2>Subnetting drill</h2><span class="mut">Question ${DR.i+1} of 10 · score ${DR.score}${best?` · best ${best.score}/10`:''}</span><button class="x" id="dclose" aria-label="Close">✕</button></header>
+ <p class="dq">${esc(Q.q)}</p><form id="dform" class="drow"><input id="dans" autocomplete="off" spellcheck="false" ${DR.ans?'disabled':''}><button class="pri">${DR.ans?'Next':'Check'}</button></form>
+ ${DR.ans?`<div class="dfb ${DR.ans.ok?'ok':'bad'}"><b>${DR.ans.ok?'Correct.':'Not quite. Answer: '+esc(Q.a)}</b><p>${esc(Q.why)}</p></div>`:'<p class="mut">Type the answer and press Enter. Esc closes.</p>'}</div>`;
+ $('#dclose').onclick=()=>el.hidden=true;const inp=$('#dans');if(DR.ans)inp.value=DR.ans.v;else setTimeout(()=>inp.focus(),30);
+ $('#dform').onsubmit=e=>{e.preventDefault();if(DR.ans){DR.ans=null;DR.i++;drawDrill();return}const v=inp.value.trim().toLowerCase().replace(/^\/?/,m=>Q.a.startsWith('/')?'/':m);if(!v)return;
+  const ok=v===Q.a.toLowerCase()||Q.a==='yes'&&/^y/.test(v)||Q.a==='no'&&/^n/.test(v);if(ok)DR.score++;DR.ans={ok,v};sfx(ok?'done':'err');drawDrill();setTimeout(()=>$('#dform button').focus(),30)}}
+
 function openMissions(){if(document.pointerLockElement)document.exitPointerLock();const el=$('#missions');el.hidden=false;
- const tab=st.mtab||'career';el.innerHTML=`<div class="mwrap"><header><h2>${tab==='career'?'Career':'All tickets'}</h2><div class="seg2"><button data-mt="career" class="${tab==='career'?'on':''}">Career</button><button data-mt="all" class="${tab==='all'?'on':''}">All tickets</button></div><button class="x" id="mclose" aria-label="Close">✕</button></header>${tab==='career'?careerHtml():`<div class="mgrid">${SC.MISSIONS.map((m,i)=>`<button class="mcard ${prog[m.id]?'done':''} ${st.mission===m?'cur':''}" data-id="${m.id}"><span class="mn">${m.id==='sandbox'?'∞':i+1}</span><span class="ml">${esc(m.lvl)}</span><b>${esc(m.title)}</b><span class="ms">${esc(m.story.slice(0,110))}${m.story.length>110?'…':''}</span>${prog[m.id]?'<span class="mdone">Solved</span>':''}</button>`).join('')}</div>`}</div>`;
- $('#mclose').onclick=()=>el.hidden=true;$$('.mcard').forEach(b=>b.onclick=()=>{el.hidden=true;start(b.dataset.id)});$$('[data-mt]').forEach(b=>b.onclick=()=>{st.mtab=b.dataset.mt;openMissions()});
+ const tab=st.mtab||'career';el.innerHTML=`<div class="mwrap"><header><h2>${tab==='career'?'Career':'All tickets'}</h2><button class="sm" id="mDrill">Subnetting drill</button><button class="sm" id="mFix">Troubleshooting shift</button><div class="seg2"><button data-mt="career" class="${tab==='career'?'on':''}">Career</button><button data-mt="all" class="${tab==='all'?'on':''}">All tickets</button></div><button class="x" id="mclose" aria-label="Close">✕</button></header>${tab==='career'?careerHtml():`<div class="mgrid">${SC.MISSIONS.map((m,i)=>`<button class="mcard ${prog[m.id]?'done':''} ${st.mission===m?'cur':''}" data-id="${m.id}"><span class="mn">${m.id==='sandbox'?'∞':i+1}</span><span class="ml">${esc(m.lvl)}</span><b>${esc(m.title)}</b><span class="ms">${esc(m.story.slice(0,110))}${m.story.length>110?'…':''}</span>${prog[m.id]?'<span class="mdone">Solved</span>':''}</button>`).join('')}</div>`}</div>`;
+ $('#mclose').onclick=()=>el.hidden=true;$$('.mcard').forEach(b=>b.onclick=()=>{el.hidden=true;start(b.dataset.id)});$$('[data-mt]').forEach(b=>b.onclick=()=>{st.mtab=b.dataset.mt;openMissions()});$('#mDrill').onclick=()=>{el.hidden=true;openDrill()};$('#mFix').onclick=()=>{el.hidden=true;start('fix')};
  const cs=$('#cskills');if(cs)cs.onclick=async()=>{try{await navigator.clipboard.writeText(skillsSummary());toast('Skills summary copied. Paste it into your CV notes.','ok')}catch(e){toast('Copy is blocked here.','err')}}}
 
 /* ---------- screens in the world ---------- */
@@ -2868,7 +3002,7 @@ function start(id){$('#start').hidden=true;st.started=true;$('#app').classList.a
 function buildStart(){const last=store.get('last',null);const solved=SC.MISSIONS.filter(m=>prog[m.id]).length;
  $('#startList').innerHTML=SC.MISSIONS.map((m,i)=>`<button class="sm-card ${prog[m.id]?'done':''}" data-id="${m.id}"><span class="mn">${m.id==='sandbox'?'∞':i+1}</span><span class="txt"><b>${esc(m.title)}</b><span>${esc(m.lvl)}</span></span>${prog[m.id]?'<span class="ck">✓</span>':''}</button>`).join('');
  $$('#startList .sm-card').forEach(b=>b.onclick=()=>{audio();start(b.dataset.id)});
- const first=SC.MISSIONS.find(m=>!prog[m.id])||SC.MISSIONS[0];$('#playBtn').textContent=solved?`Continue: ${first.title}`:`Start your first shift`;$('#playBtn').onclick=()=>{audio();start(first.id)};$('#progTxt').textContent=`${solved} of ${SC.MISSIONS.length-1} tickets solved · ${XP.total} XP · ${rankOf(XP.total).name}`;xpBadge()}
+ const first=SC.MISSIONS.find(m=>!prog[m.id])||SC.MISSIONS[0];$('#playBtn').textContent=solved?`Continue: ${first.title}`:`Start your first shift`;$('#playBtn').onclick=()=>{audio();start(first.id)};$('#progTxt').textContent=`${solved} of ${SC.MISSIONS.length-2} tickets solved · ${XP.total} XP · ${rankOf(XP.total).name}`;xpBadge()}
 function openSettings(){if(document.pointerLockElement)document.exitPointerLock();const el=$('#settings');el.hidden=false;
  el.innerHTML=`<div class="mwrap sm"><header><h2>Settings</h2><button class="x" id="sclose" aria-label="Close">✕</button></header><div class="form">
  <label>Language<select id="s_lg">${Object.entries(LANGS).map(([k,v])=>`<option value="${k}" ${CFG.lang===k?'selected':''}>${v.label}</option>`).join('')}</select></label>
