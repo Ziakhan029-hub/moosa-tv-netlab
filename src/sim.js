@@ -13,7 +13,7 @@ let macSeq=0x1a2b00;
 const mkMac=()=>{macSeq+=7;const h=('000000'+macSeq.toString(16)).slice(-6);return '00:1e:'+h.slice(0,2)+':'+h.slice(2,4)+':'+h.slice(4)+':'+((macSeq*13)&255).toString(16).padStart(2,'0')};
 const clone=o=>typeof structuredClone==="function"?structuredClone(o):JSON.parse(JSON.stringify(o));
 
-const S={devs:[],links:[],ev:[],vis:[],log:[],cap:[],now:0,hop:.38,speed:1,flags:{},waiters:new Map(),seq:1,listeners:[]};
+const S={devs:[],links:[],ev:[],vis:[],log:[],cap:[],now:0,hop:.38,speed:1,flags:{},waiters:new Map(),seq:1,listeners:[],threat:{on:false,actors:[],ev:[],dnslog:false}};
 const emit=(type,data)=>{if(type==='links'||type==='cfg'||type==='reset')S.stpDirty=true;for(const f of S.listeners)try{f(type,data)}catch(e){console.warn(e)}};
 
 /* ---------- models ---------- */
@@ -104,7 +104,8 @@ function tick(dt){const end=S.now+dt*S.speed;while(S.ev.length&&S.ev[0].t<=end){
  for(const d of S.devs)if(d.pending.length)d.pending=d.pending.filter(p=>{if(p.dl<S.now){log(d,p.ifc,'drop',`ARP for ${n2ip(p.nh)} timed out, packet dropped`,p.pkt,true);return false}return true});
  const keep=[];for(const v of S.vis)if(v.t1>S.now-.05)keep.push(v);S.vis=keep;
  if(Math.floor(S.now/2)!==Math.floor((S.now-dt*S.speed)/2))ospfWatch();
- if(Math.floor(S.now)!==Math.floor(S.now-dt*S.speed)){hsrpWatch();v6Watch();ntpWatch()}
+ if(Math.floor(S.now)!==Math.floor(S.now-dt*S.speed)){hsrpWatch();v6Watch();ntpWatch();beaconTick()}
+ if(Math.floor(S.now*4)!==Math.floor((S.now-dt*S.speed)*4))threatTick()
  for(const d of S.devs)if(d.pend6.length)d.pend6=d.pend6.filter(q=>{if(q.dl<S.now){log(d,q.ifc,'drop',`Neighbor discovery for ${fmt6(q.nh)} failed, packet dropped`,{ip6:q.pkt},true);return false}return true})}
 
 /* ---------- logging ---------- */
@@ -116,11 +117,12 @@ function summary(fr){if(fr.ip6)return sum6(fr.ip6);if(fr.arp)return fr.arp.op===
  if(p.http)return p.http.status?`HTTP ${p.http.status} ${s} → ${t}`:`HTTP GET http://${p.http.host}${p.http.path||'/'} → ${t}`;
  if(p.vty)return p.vty.ans?`${p.vty.kind.toUpperCase()} ${p.vty.ok?'accept':'refused'} ${s} → ${t}`:`${p.vty.kind.toUpperCase()} connect ${s} → ${t}:${p.dport}`;
  if(p.rst)return `TCP RST ${s} → ${t}`;
+ if(p.scan)return `TCP SYN ${s} → ${t}:${p.dport} (port scan)`;
  if(p.syslog)return `Syslog ${p.syslog.dev} → ${t}: ${p.syslog.text.slice(0,60)}`;
  if(p.ntp)return p.ntp.ans?`NTP reply ${s} → ${t} (stratum ${p.ntp.stratum})`:`NTP request ${s} → ${t}`;
  if(p.snmp)return p.snmp.ans?`SNMP response ${s} → ${t}`:`SNMP ${p.snmp.op==='set'?'set':'get'} ${s} → ${t} community "${p.snmp.comm}" (plain text)`;
  return `IP ${s} → ${t}`}
-function proto(fr){if(fr.ip6)return /^(ns|na|rs|ra)$/.test(fr.ip6.icmp6.type)?'arp':'icmp';if(fr.arp)return 'arp';const p=fr.ip;if(!p)return 'eth';if(p.icmp)return 'icmp';if(p.dhcp)return 'dhcp';if(p.dns)return 'dns';if(p.http)return 'http';if(p.vty)return 'ssh';if(p.syslog||p.ntp||p.snmp)return 'udp';return 'ip'}
+function proto(fr){if(fr.ip6)return /^(ns|na|rs|ra)$/.test(fr.ip6.icmp6.type)?'arp':'icmp';if(fr.arp)return 'arp';const p=fr.ip;if(!p)return 'eth';if(p.icmp)return 'icmp';if(p.dhcp)return 'dhcp';if(p.dns)return 'dns';if(p.http)return 'http';if(p.atk)return 'atk';if(p.vty)return 'ssh';if(p.syslog||p.ntp||p.snmp)return 'udp';return 'ip'}
 function log(d,f,kind,text,fr,drop){S.log.push({t:S.now,dev:d.name,ifc:f?f.name:'',kind,text,fr:fr?clone(fr):null,drop:!!drop});if(S.log.length>400)S.log.splice(0,S.log.length-400);
  if(d&&d.logging&&d.logging.hosts.length&&text[0]==='%')sysFwd(d,text);emit('log')}
 const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -186,6 +188,20 @@ function daiOk(d,f,v,fr){const a=fr.arp;const b=d.snoop.on&&d.snoop.vlans.includ
  d.dai.drops++;S.flags['daidrop:'+d.name]=true;log(d,f,'drop',`%SW_DAI-4-DHCP_SNOOPING_DENY: 1 Invalid ARPs (${a.op==='req'?'Req':'Res'}) on ${f.name}, vlan ${v}.([${a.sha}/${n2ip(a.spa)}] no matching DHCP snooping binding)`,fr,true);emit('flags');return false}
 function arpAttack(d){if(!d.attack||!linkUp(d.ifs[0]))return;const f=d.ifs[0],gw=d.attack.spoof;
  sendFrame(d,f,{src:f.mac,dst:BC,arp:{op:'rep',spa:gw,sha:f.mac,tpa:gw,tha:BC}});later(1.5,()=>arpAttack(d))}
+/* ---------- threats: live attackers on the Internet, an infected PC ---------- */
+function threatEv(p,blocked){const a=S.threat.actors.find(x=>x.ip===n2ip(p.src));S.threat.ev.push({t:S.now,src:p.src,port:p.dport,kind:a?a.kind:'scan',blocked});if(S.threat.ev.length>300)S.threat.ev.shift();
+ if(a){a.sent=(a.sent||0)+1;if(blocked){a.blocked=(a.blocked||0)+1;a.lastBlock=S.now}else a.lastHit=S.now}}
+const PASSWORDS=['admin','123456','password','cisco','root','admin123','letmein','qwerty','P@ssw0rd','changeme','cisco123','toor','12345678','welcome'];
+function threatTick(){const T=S.threat;if(!T.on)return;const isp=S.devs.find(d=>d.type==='isp');if(!isp)return;const f=isp.ifs.find(x=>x.ip&&linkUp(x));if(!f)return;
+ for(const a of T.actors){if(S.now<a.start||a.stop&&S.now>a.stop||S.now<(a.next||0))continue;a.next=S.now+a.rate*(.7+Math.random()*.6);const id=S.seq++;
+  const p={src:ip2n(a.ip),dst:ip2n(a.target),ttl:50,sport:40000+(id%20000),atk:a.kind};
+  if(a.kind==='ssh'){p.dport=22;p.vty={id,kind:'ssh',user:a.users[(a.n||0)%a.users.length],pass:PASSWORDS[(a.n||0)%PASSWORDS.length]};a.n=(a.n||0)+1}
+  else{p.dport=a.ports[(a.n||0)%a.ports.length];p.scan={id};a.n=(a.n||0)+1}
+  toNh(isp,f,p.dst,p)}
+ if(T.rotate&&!T.rotated){const a=T.actors.find(x=>x.ip===T.rotate.from);if(a&&a.lastBlock&&S.now-a.lastBlock<2&&(a.blocked||0)>=3){T.rotated=true;a.stop=S.now;T.actors.push({...T.rotate.next,start:S.now+5});S.flags['rotated']=true}}}
+function beaconTick(){for(const d of S.devs){const B=d.beacon;if(!B||S.now<(B.next||0)||B.busy)continue;B.next=S.now+B.every;B.busy=true;B.tries=(B.tries||0)+1;
+  http(d,'http://'+B.domain+'/gate.php').then(r=>{B.busy=false;if(r&&r.ok){B.lastOk=S.now;B.oks=(B.oks||0)+1}else B.lastFail=S.now})}
+ for(const d of S.devs){const N=d.browse;if(!N||S.now<(N.next||0)||N.busy)continue;N.next=S.now+N.every;N.busy=true;http(d,'http://'+N.url).then(()=>{N.busy=false})}}
 function psCheck(d,f,fr){const P=f.ps;if(P.macs.some(m=>m.mac===fr.src))return true;
  if(P.macs.length<P.max){P.macs.push({mac:fr.src,sticky:P.sticky});log(d,f,'link',`Port security on ${f.name} learned ${fr.src}${P.sticky?' (sticky)':''}`);emit('cfg',d);return true}
  P.count++;P.last=fr.src;S.flags['psviol:'+d.name+':'+f.name]=true;
@@ -245,7 +261,9 @@ function stpRun(){S.stpDirty=false;ecRun();const sws=S.devs.filter(d=>stpDev(d))
 /* ---------- firewall (transparent bridge) ---------- */
 function fwRx(d,f,fr){const out=d.ifs.find(x=>x!==f);
  if(fr.ip6){log(d,f,'drop',`${d.name} passes IPv4 only in this lab: IPv6 packet dropped`,fr,true);return}
+ if(fr.ip&&fr.ip.atk&&!d.fw.on)threatEv(fr.ip,false);
  if(fr.ip&&d.fw.on){const dir=f.name==='inside'?'out':'in';const r=fwMatch(d,fr.ip,dir);
+  if(fr.ip.atk)threatEv(fr.ip,r==='deny');
   if(r==='deny'){log(d,f,'drop',`Firewall blocked ${summary(fr)}`,fr,true);d.fw.hits=(d.fw.hits||0)+1;return}}
  xmit(out,fr)}
 function fwMatch(d,p,dir){
@@ -391,6 +409,10 @@ function local(d,f,p){
   const V=d.vty,k=p.vty.kind,tr=V.transport,can=d.type==='switch'||d.type==='router'||d.type==='l3switch';let why='';
   if(!can)why='refused';else if(tr==='none'||tr!=='all'&&tr!==k)why='refused';else if(k==='ssh'&&!d.rsa)why='nokeys';else if(k==='ssh'&&V.login!=='local')why='nologin';
   else if(V.acl&&!aclOk(d,V.acl,p))why='acl';else if(k==='telnet'&&!V.login)why='nopass';else if(V.login==='local'&&!Object.keys(d.users).length)why='nousers';
+  if(p.atk){if(why==='acl')log(d,null,'drop',`%SEC_LOGIN-4-ACCESS_DENIED: ${k.toUpperCase()} from ${n2ip(p.src)} refused by access-class ${V.acl}`,null,true);
+   else if(!why){const u=d.users[p.vty.user];if(u&&u.secret===p.vty.pass){S.flags['breach:'+d.name]=true;log(d,null,'drop',`%SEC_LOGIN-5-LOGIN_SUCCESS: Login Success [user: ${p.vty.user}] [Source: ${n2ip(p.src)}] [localport: 22]`,null,true)}
+    else{S.threat.fails=(S.threat.fails||0)+1;log(d,null,'drop',`%SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: ${p.vty.user}] [Source: ${n2ip(p.src)}] [localport: ${p.dport}] [Reason: Login Authentication Failed]`,null,true)}}
+   return}
   ipOut(d,{src:p.dst,dst:p.src,ttl:64,sport:p.dport,dport:p.sport,vty:{id:p.vty.id,kind:k,ans:1,ok:!why,why,login:V.login},reply:true});return}
  if(p.http){if(p.http.status!==undefined||p.rst){wake('http'+p.http.id,p);return}
   if(d.svc.web&&d.svc.web.on){const w=d.svc.web;ipOut(d,{src:p.dst,dst:p.src,ttl:64,sport:80,dport:p.sport,http:{id:p.http.id,status:200,title:w.title,body:w.body,host:p.http.host},reply:true});return}
@@ -433,7 +455,7 @@ function dhcpClient(d,f,p){const m=p.dhcp,st=d.dhcpState;if(!st||m.xid!==st.xid|
   d.dhcpSrv=m.server;log(d,f,'dhcp',`${d.name} got ${n2ip(m.yiaddr)}/${mask2len(m.mask)} from DHCP server ${n2ip(m.server)}`);emit('dhcp',d);S.flags['dhcp:'+d.name]=true}}
 
 /* ---------- DNS ---------- */
-function dnsServe(d,p){const q=p.dns.q.toLowerCase().replace(/\.$/,'');const s=d.svc.dns;let a=null;
+function dnsServe(d,p){const q=p.dns.q.toLowerCase().replace(/\.$/,'');const s=d.svc.dns;let a=null;if(S.threat.dnslog)log(d,null,'dns',`DNS query ${q} (A) from ${n2ip(p.src)}`);
  const rec=(s.records||[]).find(r=>r.name.toLowerCase()===q);if(rec)a=ip2n(rec.ip);
  const answer=a=>ipOut(d,{src:p.dst,dst:p.src,ttl:64,sport:53,dport:p.sport,dns:{id:p.dns.id,q:p.dns.q,qr:1,a},reply:true});
  if(a!==null||!s.fwd)return answer(a);
@@ -444,8 +466,9 @@ function dnsServe(d,p){const q=p.dns.q.toLowerCase().replace(/\.$/,'');const s=d
 const NET_HOSTS={'8.8.8.8':{name:'dns.google',dns:1},'1.1.1.1':{name:'one.one.one.one',dns:1},
  '93.184.216.34':{name:'example.com',web:{title:'Example Domain',body:'This domain is for use in illustrative examples in documents. You reached it through your own network, the router\'s NAT, and the ISP.'}},
  '104.21.48.10':{name:'moosa.tv',web:{title:'moosa.tv',body:'Learning, built to be explored. Your packet crossed the office LAN, the core switch, the edge router (NAT) and the ISP to get here.'}},
- '142.250.1.100':{name:'www.google.com',web:{title:'Search',body:'A search page served from the public Internet.'}}};
-const PUBLIC_DNS={'example.com':'93.184.216.34','www.example.com':'93.184.216.34','moosa.tv':'104.21.48.10','www.moosa.tv':'104.21.48.10','google.com':'142.250.1.100','www.google.com':'142.250.1.100','dns.google':'8.8.8.8'};
+ '142.250.1.100':{name:'www.google.com',web:{title:'Search',body:'A search page served from the public Internet.'}},
+ '198.51.100.200':{name:'cdn-update.xyz',web:{title:'200 OK',body:'{"task":"sleep","next":4}'}}};
+const PUBLIC_DNS={'example.com':'93.184.216.34','www.example.com':'93.184.216.34','moosa.tv':'104.21.48.10','www.moosa.tv':'104.21.48.10','google.com':'142.250.1.100','www.google.com':'142.250.1.100','dns.google':'8.8.8.8','cdn-update.xyz':'198.51.100.200'};
 function ispRx(d,f,p){
  if(isPrivate(p.src)){log(d,f,'drop',`ISP dropped a packet from private address ${n2ip(p.src)}: private IPs are not routable on the Internet (configure NAT)`,{ip:p},true);S.flags.ispPrivateDrop=(S.flags.ispPrivateDrop||0)+1;return}
  const h=NET_HOSTS[n2ip(p.dst)];
@@ -467,7 +490,7 @@ async function ping(d,dst,o={}){const id=S.seq++&0xffff,seq=o.seq||1;
  const t0=S.now;const r=await wait('icmp'+id+'.'+seq,o.timeout||(1+32*S.hop));
  if(!r)return{err:'timeout'};if(r.type===0){S.flags['ping:'+d.name+'>'+n2ip(dst)]=true;S.flags['pingok:'+d.name]=true}
  return{type:r.type,from:r.from,rtt:Math.max(1,Math.round((S.now-t0)*1000/Math.max(1,S.speed)/4)),ttl:r.ttl}}
-async function resolve(d,name){name=name.trim().toLowerCase();const n=ip2n(name);if(n!==null)return{ip:n};
+async function resolve(d,name){name=name.trim().toLowerCase();if(isHostT(d.type)&&!d.ifs.some(f=>linkUp(f)))return{err:'down'};const n=ip2n(name);if(n!==null)return{ip:n};
  if(!d.dns)return{err:'nodns'};const id=S.seq++;const src=srcFor(d,d.dns);if(!src)return{err:'noroute'};
  ipOut(d,{src,dst:d.dns,ttl:64,sport:49152+(id%1000),dport:53,dns:{id,q:name}});const r=await wait('dns'+id,1+50*S.hop);
  if(!r)return{err:'timeout'};if(!r.a)return{err:'nx'};S.flags['dns:'+d.name+':'+name]=true;return{ip:r.a,server:d.dns}}
@@ -558,9 +581,9 @@ function wifiJoin(lap,ssid,pass){const w=lap.ifs.find(f=>f.kind==='wifi');if(!w)
  log(lap,w,'link',`${lap.name} joined Wi-Fi "${ssid}" on ${ap.name}`);onLinkChange(w);emit('links');return null}
 function scan(){return S.devs.filter(d=>d.type==='ap'&&d.wifi.on&&d.wifi.ssid).map(d=>({ssid:d.wifi.ssid,secure:!!d.wifi.pass,ap:d.name}))}
 
-function reset(){ospfSeen=new Map();hsrpAct.clear();raSig.clear();S.devs=[];S.links=[];S.ev=[];S.vis=[];S.log=[];S.cap=[];S.now=0;S.flags={};S.waiters.clear();emit('reset')}
+function reset(){ospfSeen=new Map();S.threat={on:false,actors:[],ev:[],dnslog:false};hsrpAct.clear();raSig.clear();S.devs=[];S.links=[];S.ev=[];S.vis=[];S.log=[];S.cap=[];S.now=0;S.flags={};S.waiters.clear();emit('reset')}
 
 return{S,BC,ip2n,n2ip,len2mask,mask2len,validMask,same,net,isPrivate,mkDev,dev,ifByName,normIf,svi,l3ifs,ifUp,linkUp,peer,carries,connect,disconnect,
- tick,later,log,summary,vtyOpen,clockStr,sevOf,ntpWatch,snmpReq,arpAttack,vlRange,parse6,parse6p,fmt6,net6,eui64,llOf,isLL,addrs6,glob6,routes6,lookup6,ping6,sendRS,v6Watch,isMine6,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
+ tick,later,log,summary,vtyOpen,threatTick,clockStr,sevOf,ntpWatch,snmpReq,arpAttack,vlRange,parse6,parse6p,fmt6,net6,eui64,llOf,isLL,addrs6,glob6,routes6,lookup6,ping6,sendRS,v6Watch,isMine6,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
  on:f=>S.listeners.push(f),emit}
 })();

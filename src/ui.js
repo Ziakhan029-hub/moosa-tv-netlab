@@ -74,9 +74,9 @@ cv.addEventListener('contextmenu',e=>e.preventDefault());
 function look(dx,dy){const s=.0022*CFG.sens;st.yaw+=dx*s;st.pitch-=dy*s*(CFG.invert?-1:1);st.pitch=Math.max(-1.45,Math.min(1.45,st.pitch))}
 const typing=()=>{const a=document.activeElement;return a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT'||a.isContentEditable)};
 window.addEventListener('keydown',e=>{if(typing()){if(e.key==='Escape')document.activeElement.blur();return}const k=e.key.toLowerCase();
- if(k==='escape'){if(!$('#bag').hidden)toggleBag(false);else if(st.panel)closePanel();else if(st.mapOpen)toggleMap(false);else if(st.capOpen)toggleCap(false);else if(st.aiOpen)toggleAi(false);else if(!$('#missions').hidden)$('#missions').hidden=true;else if(!$('#settings').hidden)$('#settings').hidden=true;return}
+ if(k==='escape'){if(!$('#bag').hidden)toggleBag(false);else if(st.panel)closePanel();else if(st.socOpen)toggleSoc(false);else if(st.mapOpen)toggleMap(false);else if(st.capOpen)toggleCap(false);else if(st.aiOpen)toggleAi(false);else if(!$('#missions').hidden)$('#missions').hidden=true;else if(!$('#settings').hidden)$('#settings').hidden=true;return}
  if(!st.started)return;
- if(k==='m'){toggleMap();return}if(k==='p'){toggleCap();return}if(k==='h'){toggleAi();return}
+ if(k==='o'){toggleSoc();return}if(k==='m'){toggleMap();return}if(k==='p'){toggleCap();return}if(k==='h'){toggleAi();return}
  if(k==='b'){toggleBag();return}
  if(st.panel||st.mapOpen)return;
  st.keys[k]=true;if(/^[1-9]$/.test(k)&&TOOLS[+k-1])setTool(TOOLS[+k-1][0]);if(k==='e'&&st.hover)openPanel(st.hover.dev);if(k==='q'){st.pending=null;toast('Cable dropped.')}
@@ -243,11 +243,41 @@ function apTab(d,B){const w=d.wifi;const cl=d.ifs.filter(f=>f.kind==='wifi'&&f.l
 /* firewall */
 function fwTab(d,B){const F=d.fw;B.innerHTML=`<div class="form"><label class="tl"><span class="tog"><input type="checkbox" id="fw_on" ${F.on?'checked':''}><span></span></span>Filtering on</label>
  <label>Default policy<select id="fw_def"><option value="stateful" ${F.def==='stateful'?'selected':''}>Stateful: allow out, allow replies in</option><option value="allow" ${F.def==='allow'?'selected':''}>Allow everything</option><option value="deny" ${F.def==='deny'?'selected':''}>Deny everything</option></select></label></div>
- <div class="scroll"><table class="ptab"><thead><tr><th>#</th><th>Action</th><th>Dir</th><th>Proto</th><th>Source</th><th>Destination</th><th>Port</th><th></th></tr></thead><tbody>${F.rules.map((r,i)=>`<tr><td>${i+1}</td><td class="${r.action==='deny'?'warn':'okc'}">${r.action}</td><td>${r.dir}</td><td>${r.proto}</td><td>${esc(r.src)}</td><td>${esc(r.dst)}</td><td>${r.port||'any'}</td><td class="r"><button class="sm" data-fr="${i}">Delete</button></td></tr>`).join('')||'<tr><td colspan="8" class="mut">No rules: only the default policy applies.</td></tr>'}</tbody></table></div>
+ <div class="scroll"><table class="ptab"><thead><tr><th>#</th><th>Action</th><th>Dir</th><th>Proto</th><th>Source</th><th>Destination</th><th>Port</th><th></th></tr></thead><tbody>${F.rules.map((r,i)=>`<tr><td>${i+1}</td><td class="${r.action==='deny'?'warn':'okc'}">${r.action}</td><td>${r.dir}</td><td>${r.proto}</td><td>${esc(r.src)}</td><td>${esc(r.dst)}</td><td>${r.port||'any'}</td><td class="r">${i?`<button class="sm" data-fu="${i}" aria-label="Move up">↑</button> `:''}<button class="sm" data-fr="${i}">Delete</button></td></tr>`).join('')||'<tr><td colspan="8" class="mut">No rules: only the default policy applies.</td></tr>'}</tbody></table></div>
  <form id="fwf" class="inline wrap"><select id="r_a" aria-label="Action"><option>deny</option><option>allow</option></select><select id="r_d" aria-label="Direction"><option value="out">out (LAN→Internet)</option><option value="in">in (Internet→LAN)</option><option value="any">any</option></select><select id="r_p" aria-label="Protocol"><option>any</option><option>tcp</option><option>udp</option><option>icmp</option></select><input id="r_s" placeholder="source any or 10.0.20.0/24" aria-label="Source"><input id="r_t" placeholder="dest any or 93.184.216.34/32" aria-label="Destination"><input id="r_o" placeholder="port" style="width:70px" aria-label="Port"><button class="pri">Add rule</button></form>
  <p class="note">Rules are checked top to bottom; the first match wins. Blocked: ${F.hits||0} packets. Tip: deny out tcp to 93.184.216.34/32 port 80 blocks example.com.</p>`;
- $('#fw_on').onchange=e=>F.on=e.target.checked;$('#fw_def').onchange=e=>F.def=e.target.value;$$('[data-fr]').forEach(b=>b.onclick=()=>{F.rules.splice(+b.dataset.fr,1);renderPanel()});
+ $('#fw_on').onchange=e=>F.on=e.target.checked;$('#fw_def').onchange=e=>F.def=e.target.value;$$('[data-fr]').forEach(b=>b.onclick=()=>{F.rules.splice(+b.dataset.fr,1);renderPanel()});$$('[data-fu]').forEach(b=>b.onclick=()=>{const i=+b.dataset.fu;[F.rules[i-1],F.rules[i]]=[F.rules[i],F.rules[i-1]];renderPanel()});
  $('#fwf').onsubmit=e=>{e.preventDefault();const r={action:$('#r_a').value,dir:$('#r_d').value,proto:$('#r_p').value,src:$('#r_s').value.trim()||'any',dst:$('#r_t').value.trim()||'any',port:+$('#r_o').value||0};F.rules.push(r);renderPanel()}}
+
+/* ---------- SOC ---------- */
+const WMAP=['............................................................','.......#######........##...........#######..................','....###########.....#.....######.##############.#####.......','..#############..........#######################.......#....','..###########...........##..#######################.........','....#########...........#######################.##..........','.....########..........########################.............','......######...........#####...##############...............','.......####............######.....##########.....#..........','........###.............######.....#######..#....##.........','.........###.............#####......####.....#..............','..........#####...........####.......##........##...........','...........#######.........###.................####.........','............######..........#..................######.......','............#####...............................#####.......','............####...................................#........','............###.............................................','.............##.............................................','............................................................','............................................................'];
+const CW=1000/60,CH=440/20,HOME=[35*CW,8.6*CH];let socT=0,socEvKey='';
+const regionPos=r=>({eu:[28.5*CW,3.6*CH],us:[11*CW,5.2*CH],asia:[46*CW,9.6*CH],sa:[16*CW,13*CH],af:[28*CW,11*CH]}[r]||[30*CW,2*CH]);
+function toggleSoc(v){st.socOpen=v===undefined?!st.socOpen:v;if(st.socOpen&&document.pointerLockElement)document.exitPointerLock();$('#soc').hidden=!st.socOpen;
+ if(st.socOpen){NL.S.flags['soc:open']=true;NL.emit('flags');socEvKey='';drawSocStatic();drawSoc()}}
+function drawSocStatic(){let s='<defs><radialGradient id="hm"><stop offset="0" stop-color="#34c759" stop-opacity=".55"/><stop offset="1" stop-color="#34c759" stop-opacity="0"/></radialGradient></defs>';
+ for(let x=0;x<=1000;x+=1000/12)s+=`<line x1="${x}" y1="0" x2="${x}" y2="440" stroke="#123038" stroke-width="1"/>`;for(let y=0;y<=440;y+=440/6)s+=`<line x1="0" y1="${y}" x2="1000" y2="${y}" stroke="#123038" stroke-width="1"/>`;
+ WMAP.forEach((row,r)=>[...row].forEach((c,i)=>{if(c==='#')s+=`<circle cx="${(i+.5)*CW}" cy="${(r+.5)*CH}" r="3.1" fill="#1f5560"/>`}));
+ s+=`<circle cx="${HOME[0]}" cy="${HOME[1]}" r="30" fill="url(#hm)"/><circle cx="${HOME[0]}" cy="${HOME[1]}" r="6" fill="#34c759"/><text x="${HOME[0]+12}" y="${HOME[1]+22}" fill="#bfe9c9" font-size="14" font-family="Inter Tight,system-ui">School · 203.0.113.2</text><g id="tarcs"></g><g id="tsrc"></g>`;$('#tsvg').innerHTML=s}
+const SECRX=/%|Firewall|DNS query|captured|LOGIN|ARP|DHCP_SNOOP|psecure|SNMP|blocked|denied|refused|attack|spoof/i;
+const sevClass=t=>{const m=String(t).match(/^%[A-Z0-9_]+-(\d)-/);const n=m?+m[1]:/captured|blocked|denied|Firewall/i.test(t)?4:6;return n<=3?['c','crit']:n<=4?['w','warn']:['i','info']};
+function drawSoc(){const S=NL.S,T=S.threat,now=S.now;const win=T.ev.filter(e=>now-e.t<60);const fails=S.log.filter(l=>/LOGIN_FAILED/.test(l.text)&&now-l.t<60).length;
+ $('#socK').innerHTML=`<span>Attack packets, last 60 s<b>${win.length}</b></span><span class="g">Blocked at FW1<b>${win.filter(e=>e.blocked).length}</b></span><span class="r">Reached the network<b>${win.filter(e=>!e.blocked).length}</b></span><span class="r">Failed logins<b>${fails}</b></span>`;
+ let a='';for(const e of T.ev){const age=now-e.t;if(age>2.4||age<0)continue;const A=T.actors.find(x=>x.ip===NL.n2ip(e.src));const o=regionPos(A&&A.region);const mx=(o[0]+HOME[0])/2,my=Math.min(o[1],HOME[1])-90-Math.abs(o[0]-HOME[0])*.12;
+  const k=Math.min(1,age/1.1);const col=e.blocked?'#7f93a0':'#ff453a';const end=e.blocked?.82:1;const q=t=>[(1-t)*(1-t)*o[0]+2*(1-t)*t*mx+t*t*HOME[0],(1-t)*(1-t)*o[1]+2*(1-t)*t*my+t*t*HOME[1]];const P=q(k*end);
+  a+=`<path d="M${o[0]} ${o[1]} Q${mx} ${my} ${HOME[0]} ${HOME[1]}" fill="none" stroke="${col}" stroke-opacity="${(.5*(1-age/2.4)).toFixed(2)}" stroke-width="1.6" ${e.blocked?'stroke-dasharray="4 5"':''}/><circle cx="${P[0].toFixed(1)}" cy="${P[1].toFixed(1)}" r="${e.blocked?3:4}" fill="${col}"/>`;
+  if(e.blocked&&k>=1)a+=`<circle cx="${q(end)[0].toFixed(1)}" cy="${q(end)[1].toFixed(1)}" r="${(4+age*6).toFixed(1)}" fill="none" stroke="#9db0bb" stroke-opacity="${(1-age/2.4).toFixed(2)}"/>`;
+  if(!e.blocked&&k>=1)a+=`<circle cx="${HOME[0]}" cy="${HOME[1]}" r="${(8+age*14).toFixed(1)}" fill="none" stroke="#ff453a" stroke-opacity="${(1-age/2.4).toFixed(2)}"/>`}
+ const ga=$('#tarcs');if(ga)ga.innerHTML=a;
+ let sr='';for(const A of T.actors){if(now<A.start)continue;const o=regionPos(A.region);const live=!A.stop||now<A.stop;sr+=`<circle cx="${o[0]}" cy="${o[1]}" r="5" fill="${live?'#ff453a':'#55656e'}"/><text x="${o[0]+9}" y="${o[1]-8}" fill="#e7b8b5" font-size="12" font-family="ui-monospace,Menlo,monospace">${esc(A.ip)}</text>`}
+ const gs=$('#tsrc');if(gs)gs.innerHTML=sr;
+ const top=T.actors.filter(A=>now>=A.start);$('#socTop').innerHTML=top.length?'<thead><tr><th>Source</th><th>Seen as</th><th>Pkts</th><th>Blocked</th></tr></thead><tbody>'+top.map(A=>`<tr><td>${esc(A.ip)}</td><td>${esc(A.label)}</td><td>${A.sent||0}</td><td>${A.sent?Math.round(100*(A.blocked||0)/A.sent):0}%</td></tr>`).join('')+'</tbody>':'<tbody><tr><td class="mut">No traffic from the Internet so far. Internal threats show up only in the events below.</td></tr></tbody>';
+ const f=$('#socF').value.trim().toLowerCase(),sec=$('#socSec').checked;const L=S.log.filter(l=>(!sec||l.drop||SECRX.test(l.text))&&(!f||(l.dev+' '+l.text).toLowerCase().includes(f))).slice(-160).reverse();
+ const key=L.length+'|'+(L[0]?L[0].t:0)+'|'+f+sec;if(key===socEvKey)return;socEvKey=key;
+ $('#socT').innerHTML='<thead><tr><th>Time</th><th>Device</th><th>Sev</th><th>Event</th></tr></thead><tbody>'+(L.map(l=>{const[c,n]=sevClass(l.text);const tt=Math.floor(l.t),mm=String(Math.floor(tt/60)).padStart(2,'0'),ss=String(tt%60).padStart(2,'0');return `<tr><td class="t">${mm}:${ss}</td><td class="d">${esc(l.dev)}</td><td><span class="sev ${c}">${n}</span></td><td>${esc(l.text)}</td></tr>`}).join('')||'<tr><td colspan="4" class="mut">No matching events.</td></tr>')+'</tbody>'}
+$('#socF').oninput=()=>{socEvKey='';drawSoc()};$('#socSec').onchange=()=>{socEvKey='';drawSoc()};
+$('#socRep').onsubmit=e=>{e.preventDefault();const v=$('#socIn').value.trim().toLowerCase();if(!v)return;NL.S.flags['report:'+v]=true;NL.emit('flags');const m=st.mission,M=$('#socMsg');
+ if(m&&m.report){const ok=SC.reportOk(m,v);M.className='note '+(ok?'ok':'bad');M.textContent=ok?`Report accepted: the evidence points to ${v}.`:`The evidence does not point to "${v}". Look at the events again.`}else{M.className='note';M.textContent='Report filed.'}renderTicket()};
 
 /* ---------- map ---------- */
 const MAPPOS={'ISP-ONT':[500,95],FW1:[500,165],R1:[500,235],CORE:[500,320],'SRV-DNS':[760,290],'SRV-WEB':[800,370],ASW1:[300,430],ASW2:[760,450],'STAFF-PC1':[70,565],'STAFF-PC2':[192,565],'STAFF-PC3':[314,565],'GUEST-KIOSK':[436,565],AP1:[540,460],LAPTOP:[580,570],RECEPTION:[720,570],PRINTER:[850,570],'SPARE-PC':[120,480]};
@@ -388,7 +418,7 @@ function openSettings(){if(document.pointerLockElement)document.exitPointerLock(
  $('#s_q').value=CFG.quality;$('#s_sp').value=CFG.speed;$('#sclose').onclick=()=>el.hidden=true;
  const sv=()=>{CFG.quality=$('#s_q').value;CFG.speed=$('#s_sp').value;CFG.sens=+$('#s_se').value;CFG.invert=$('#s_in').checked;CFG.sound=$('#s_so').checked;CFG.guide=$('#s_gd').checked;store.set('cfg',CFG);GFX.quality(qualityOf(CFG.quality));S.hop=SPEEDS[CFG.speed];if(!CFG.sound&&humG)humG.gain.value=0;$$('#spd button').forEach(x=>x.classList.toggle('on',x.dataset.s===CFG.speed))};
  $$('#settings select,#settings input').forEach(i=>i.onchange=sv)}
-$('#bMis').onclick=openMissions;$('#bMap').onclick=()=>toggleMap();$('#bCap').onclick=()=>toggleCap();$('#bAi').onclick=()=>toggleAi();$('#bSet').onclick=openSettings;$('#mapx').onclick=()=>toggleMap(false);$('#capx').onclick=()=>toggleCap(false);$('#aix').onclick=()=>toggleAi(false);
+$('#bSoc').onclick=()=>toggleSoc();$('#socx').onclick=()=>toggleSoc(false);$('#bMis').onclick=openMissions;$('#bMap').onclick=()=>toggleMap();$('#bCap').onclick=()=>toggleCap();$('#bAi').onclick=()=>toggleAi();$('#bSet').onclick=openSettings;$('#mapx').onclick=()=>toggleMap(false);$('#capx').onclick=()=>toggleCap(false);$('#aix').onclick=()=>toggleAi(false);
 $('#tkMin').onclick=()=>{st.tkMin=!st.tkMin;$('#ticket').classList.toggle('min',st.tkMin)};
 
 /* ---------- guide arrow ---------- */
@@ -426,7 +456,7 @@ function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;st.t+=dt;
  scrT-=dt;if(scrT<=0){scrT=.8;drawScreens()}if(boardT>0){boardT-=dt;if(boardT<=0)drawBoard()}
  if(checkT>0){checkT-=dt;if(checkT<=0){checkT=0;renderTicket()}}
  if(Math.floor(st.t*2)!==Math.floor((st.t-dt)*2)&&st.started)renderTicket();
- if(st.mapOpen)drawMapPackets();if(st.capOpen)drawCap();
+ if(st.mapOpen)drawMapPackets();if(st.capOpen)drawCap();if(st.socOpen){socT-=dt;if(socT<=0){socT=.4;drawSoc()}}
  if(humG&&CFG.sound){const inRoom=st.pos[0]<9&&st.pos[2]<10;humG.gain.value+=((st.started?(inRoom?.16:.035):.05)-humG.gain.value)*.05}
  requestAnimationFrame(loop)}
 requestAnimationFrame(loop);

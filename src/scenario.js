@@ -54,6 +54,10 @@ function build(){NL.reset();const D=NL.mkDev;
 const d=n=>NL.dev(n);const ip=(n,i)=>NL.n2ip((NL.dev(n).ifs[i||0]||{}).ip||0);
 const roComm=()=>{const c=d('CORE');for(const[k,v]of Object.entries(c.snmp.comms)){if(v.mode!=='ro'||!v.acl||/^(public|private)$/i.test(k))continue;const A=c.acls[v.acl];if(!A)continue;
  if(NL.aclOk(c,v.acl,{src:NL.ip2n('10.0.99.10')})&&!NL.aclOk(c,v.acl,{src:NL.ip2n('10.0.10.101')}))return k}return null};
+const reportList=m=>(typeof m.report==='function'?m.report():m.report||[]).map(x=>String(x).toLowerCase());
+const reportOk=(m,v)=>reportList(m).includes(String(v).toLowerCase());
+const reported=m=>reportList(m).some(v=>F('report:'+v));
+const pk=(src,dst,port,extra)=>({src:NL.ip2n(src),dst:NL.ip2n(dst),dport:port,...extra});
 const inNet=(n,pre,ifn)=>{const x=NL.dev(n);const f=ifn?NL.ifByName(x,ifn):x.ifs[0];return !!f&&!!f.ip&&NL.n2ip(f.ip).startsWith(pre)};
 const F=k=>!!NL.S.flags[k];
 const pairUp=(a,an,b,bn)=>{const f=NL.ifByName(d(a),an);const o=f&&NL.peer(f);return !!o&&o.dev.name===b&&(!bn||o.name===bn)&&NL.linkUp(f)};
@@ -254,6 +258,29 @@ const MISSIONS=[
   ['Add a read-only community limited by a standard ACL to 10.0.99.10',()=>roComm()!==null],
   ['snmpwalk works from SRV-DNS, and STAFF-PC1 gets no answer with the same community',()=>{const c=roComm();return !!c&&F('snmp:SRV-DNS>CORE:'+c)&&F('snmpfail:STAFF-PC1>CORE:'+c)}]],
  hints:['On SRV-DNS: snmpset -v2c -c public 10.0.99.1 sysLocation.0 s "hacked". Then snmpwalk -v2c -c public 10.0.99.1. The packet capture shows the community in plain text.','On CORE: conf t → no snmp-server community public → access-list 20 permit host 10.0.99.10','snmp-server community Mon1tor-RO ro 20. Then snmpwalk -v2c -c Mon1tor-RO 10.0.99.1 from SRV-DNS and from STAFF-PC1.']},
+{id:'m25',title:'Under attack',lvl:'SOC: threat response',who:'Security team',
+ story:'A contractor asked for SSH to R1 from home, so FW1 now lets TCP 22 in. Within minutes the Internet found it. Open the SOC screen (O): the threat map shows who is hitting the school, and the events show what they try. Find the brute-force attacker, block it, then close the hole for good.',
+ report:['198.51.100.66'],
+ setup(){const r=d('R1');r.domain='moosa.local';r.rsa=true;r.users={admin:{secret:'Lab-2026',priv:15}};r.vty={login:'local',transport:'ssh',pass:''};
+  d('FW1').fw.rules.push({action:'allow',dir:'in',proto:'tcp',src:'any',dst:'203.0.113.2',port:22});
+  const T=NL.S.threat;T.on=true;T.actors=[{ip:'198.51.100.66',label:'Hosting provider (EU)',region:'eu',kind:'ssh',rate:1.4,start:3,target:'203.0.113.2',users:['admin','root','cisco']},
+   {ip:'192.0.2.45',label:'Cloud VPS (US)',region:'us',kind:'scan',rate:.9,start:2,target:'203.0.113.2',ports:[21,23,25,53,80,110,135,139,443,445,1433,3306,3389,5900,8080]}];
+  T.rotate={from:'198.51.100.66',next:{ip:'198.51.100.77',label:'Botnet node (Asia)',region:'asia',kind:'ssh',rate:1.2,target:'203.0.113.2',users:['admin','root']}}},
+ goals:[['Open the SOC screen (O) and watch the threat map',()=>F('soc:open')],
+  ['Report the IP that is guessing passwords on R1',()=>reported(SC.MISSIONS.find(x=>x.id==='m25'))],
+  ['Block 198.51.100.66 on FW1 (the deny must sit above the SSH allow)',()=>NL.fwMatch(d('FW1'),pk('198.51.100.66','203.0.113.2',22,{vty:{}}),'in')==='deny'],
+  ['Close the hole: SSH to R1 only from inside (access-class) or remove the allow',()=>{const r=d('R1'),p=pk('198.51.100.77','203.0.113.2',22,{vty:{}});return NL.fwMatch(d('FW1'),p,'in')==='deny'||!!r.vty.acl&&!NL.aclOk(r,r.vty.acl,p)&&NL.aclOk(r,r.vty.acl,{src:NL.ip2n('10.0.99.10')})}]],
+ hints:['In the SOC, filter the events for LOGIN_FAILED. One source keeps trying admin/root with common passwords; the scanner on other ports is already blocked by the firewall.','Open FW1 → Rules: deny · in · tcp · source 198.51.100.66/32 · port 22, then press ↑ so it sits above the allow rule. First match wins.','Attackers change address. On R1: access-list 10 permit 10.0.0.0 0.255.255.255 → line vty 0 4 → access-class 10 in. Or delete the FW1 allow rule for port 22.']},
+{id:'m26',title:'A beacon in the office',lvl:'SOC: log hunting',who:'Security team',
+ story:'The firewall shows a small, steady trickle of web requests to an address nobody recognises. One office PC is probably infected and checks in with its controller every few seconds. DNS query logging is now on at SRV-DNS, and it feeds the SOC. Hunt through the normal browsing, find the infected PC, cut the channel and isolate it.',
+ report:()=>{const f=d('STAFF-PC3').ifs[0];return['STAFF-PC3'].concat(f.ip?[NL.n2ip(f.ip)]:[])},
+ setup(){NL.S.threat.dnslog=true;d('STAFF-PC3').beacon={domain:'cdn-update.xyz',every:4,next:2};
+  d('STAFF-PC1').browse={url:'example.com',every:9,next:3};d('STAFF-PC2').browse={url:'intranet.moosa.local',every:11,next:5};d('RECEPTION').browse={url:'moosa.tv',every:13,next:7}},
+ goals:[['In the SOC filter for "DNS query" and report the infected PC',()=>reported(SC.MISSIONS.find(x=>x.id==='m26'))],
+  ['Cut the channel: sinkhole cdn-update.xyz to 0.0.0.0 on SRV-DNS, or deny 198.51.100.200 on FW1',()=>((d('SRV-DNS').svc.dns.records||[]).some(r=>r.name.toLowerCase()==='cdn-update.xyz'&&r.ip==='0.0.0.0'))||NL.fwMatch(d('FW1'),pk('203.0.113.2','198.51.100.200',80,{http:{}}),'out')==='deny'],
+  ['Isolate STAFF-PC3: shut its switch port or move it to quarantine VLAN 999',()=>{const o=NL.peer(d('STAFF-PC3').ifs[0]);return !o||!o.admin||!!o.err||o.sw&&o.sw.vlan!==10}],
+  ['The next beacon fails, and none has got out for 10 seconds',()=>{const B=d('STAFF-PC3').beacon,G=SC.MISSIONS.find(x=>x.id==='m26').goals;return !!B&&(G[1][1]()||G[2][1]())&&(B.lastFail||0)>(B.lastOk||0)&&NL.S.now-(B.lastOk||0)>10}]],
+ hints:['SOC → filter "DNS query". Normal browsing is irregular; one address asks for the same odd domain again and again, like clockwork. Match the address to a PC (ipconfig, or show mac address-table on ASW1).','SRV-DNS → DNS tab: add cdn-update.xyz with address 0.0.0.0 (a sinkhole). Or FW1: deny · out · tcp · destination 198.51.100.200/32.','On ASW1: interface fa0/3 → shutdown (or switchport access vlan 999). Then wait: the beacon keeps failing.']},
 {id:'sandbox',title:'Free play',lvl:'Sandbox',who:'You',story:'The whole office network works. Break it, rebuild it, trace packets, try your own designs.',setup(){},goals:[],hints:['Try: traceroute 8.8.8.8 from a staff PC, then watch the packets in the map view (M).']}
 ];
 // Guide arrow: which device each goal happens at. A function gets {carry:'DEVICE the held cable starts at'}.
@@ -261,9 +288,9 @@ const GO={m1:[c=>c.carry==='RECEPTION'?'ASW2':'RECEPTION','RECEPTION','RECEPTION
  m2:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m3:['ASW1','ASW1','GUEST-KIOSK','GUEST-KIOSK'],m4:['R1','R1','R1','STAFF-PC1'],
  m5:['STAFF-PC2','SRV-DNS','STAFF-PC2'],m6:['AP1','LAPTOP','LAPTOP'],m7:['CORE','CORE','CORE','GUEST-KIOSK'],
  m8:[c=>c.carry==='CORE'?'ASW2':'CORE','ASW2','RECEPTION','RECEPTION'],
- m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],m12:['R1','R1','CORE','STAFF-PC1'],m13:[c=>c.carry==='R1'?'ASW2':'R1','R1','R1','RECEPTION'],m14:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW1','CORE','RECEPTION'],m23:['SRV-DNS','CORE','R1','SRV-DNS'],m24:['SRV-DNS','CORE','CORE','SRV-DNS'],m21:['STAFF-PC2','ASW1','ASW1','STAFF-PC2'],m22:['STAFF-PC1','ASW1','ASW1','STAFF-PC1'],m19:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m20:['R1','CORE','R1','STAFF-PC1'],m16:['CORE','CORE','STAFF-PC1','SRV-DNS'],m17:['R1','FW1','ISP-ONT'],m18:['CORE','CORE','R1','CORE'],m15:[c=>c.carry==='CORE'?'ASW1':'CORE','ASW1','CORE','STAFF-PC1'],
+ m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],m12:['R1','R1','CORE','STAFF-PC1'],m13:[c=>c.carry==='R1'?'ASW2':'R1','R1','R1','RECEPTION'],m14:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW1','CORE','RECEPTION'],m25:['FW1','FW1','FW1','R1'],m26:['SRV-DNS','SRV-DNS','ASW1','STAFF-PC3'],m23:['SRV-DNS','CORE','R1','SRV-DNS'],m24:['SRV-DNS','CORE','CORE','SRV-DNS'],m21:['STAFF-PC2','ASW1','ASW1','STAFF-PC2'],m22:['STAFF-PC1','ASW1','ASW1','STAFF-PC1'],m19:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m20:['R1','CORE','R1','STAFF-PC1'],m16:['CORE','CORE','STAFF-PC1','SRV-DNS'],m17:['R1','FW1','ISP-ONT'],m18:['CORE','CORE','R1','CORE'],m15:[c=>c.carry==='CORE'?'ASW1':'CORE','ASW1','CORE','STAFF-PC1'],
  m11:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW2','RECEPTION']};
 // a port-security violation means the kiosk must prove it works again afterwards
 NL.on(t=>{if(t==='psviol')delete NL.S.flags['http:GUEST-KIOSK:example.com'];if(t==='hsrp')delete NL.S.flags['http:STAFF-PC1:example.com']});
 for(const m of MISSIONS)m.go=GO[m.id]||[];
-return{build,MISSIONS,probe}})();
+return{build,MISSIONS,probe,reportOk}})();

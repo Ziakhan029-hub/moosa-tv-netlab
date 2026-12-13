@@ -32,7 +32,7 @@
   <div id="guide" hidden><div class="gc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l7.5 17-7.5-4.2-7.5 4.2z"/></svg></div><div class="gt"><span id="gStep"></span><b id="gName"></b><span id="gSub"></span></div></div>
   <section id="ticket" hidden></section>
   <button id="tkMin" class="tkmin" aria-label="Collapse ticket">▾</button>
-  <nav id="topbar"><div id="xpb" class="xpb" title="Experience and rank"></div><button id="bMis">Tickets</button><button id="bMap">Map <kbd>M</kbd></button><button id="bCap">Packets <kbd>P</kbd></button><button id="bAi" class="ai">Mentor <kbd>H</kbd></button><button id="bSet" aria-label="Settings">⚙</button></nav>
+  <nav id="topbar"><div id="xpb" class="xpb" title="Experience and rank"></div><button id="bMis">Tickets</button><button id="bMap">Map <kbd>M</kbd></button><button id="bCap">Packets <kbd>P</kbd></button><button id="bSoc" class="socb">SOC <kbd>O</kbd></button><button id="bAi" class="ai">Mentor <kbd>H</kbd></button><button id="bSet" aria-label="Settings">⚙</button></nav>
   <div id="carry" hidden></div>
   <div id="hotbar"></div>
   <div id="tester" hidden></div>
@@ -43,6 +43,10 @@
  <aside id="panel" hidden></aside>
  <section id="map" class="ov" hidden><header><h2>Logical map</h2><div class="leg"><span><i style="background:#2e7ad1"></i>Cat6</span><span><i style="background:#f29a1d"></i>Fiber</span><span><i class="dash"></i>Wi-Fi</span><span><i style="background:#ff453a"></i>Down</span><span class="sep"></span><span><i class="p" style="background:#ffbf26"></i>ARP</span><span><i class="p" style="background:#34d4ff"></i>ICMP</span><span><i class="p" style="background:#c07bff"></i>DHCP</span><span><i class="p" style="background:#5b8cff"></i>DNS</span><span><i class="p" style="background:#40e070"></i>HTTP</span></div><button class="x" id="mapx" aria-label="Close map">✕</button></header>
   <div class="mapbox"><svg id="msvg" viewBox="0 0 1000 620" preserveAspectRatio="xMidYMid meet"></svg></div><p class="note">Click a device to open it. Packets move here at the same moment they move along the real cables.</p></section>
+ <section id="soc" class="ov" hidden><header><h2>Security Operations Center</h2><div id="socK" class="socK"></div><button class="x" id="socx" aria-label="Close SOC">✕</button></header>
+  <div class="socg"><div class="socmap"><svg id="tsvg" viewBox="0 0 1000 440" preserveAspectRatio="xMidYMid meet"></svg></div>
+   <div class="socside"><h3>Top sources</h3><table id="socTop" class="ptab"></table><h3>Report an incident</h3><form id="socRep" class="inline"><input id="socIn" placeholder="Attacker IP or infected host" aria-label="Incident answer"><button class="pri">Report</button></form><p id="socMsg" class="note">Read the evidence, then name the source.</p></div>
+   <div class="socev"><div class="socbar"><input id="socF" placeholder="Filter events, e.g. LOGIN_FAILED, DNS query, 198.51" aria-label="Filter events"><label class="tl"><input type="checkbox" id="socSec" checked> Security events only</label></div><div class="scroll"><table id="socT" class="ptab"></table></div></div></div></section>
  <section id="cap" hidden><header><h2>Packet capture</h2><div id="capf" class="seg2"><button data-f="all" class="on">All</button><button data-f="arp">ARP</button><button data-f="icmp">ICMP</button><button data-f="dhcp">DHCP</button><button data-f="dns">DNS</button><button data-f="http">HTTP</button><button data-f="drop">Drops</button></div>
   <div id="spd" class="seg2"><button data-s="slow">Slow</button><button data-s="normal">Normal</button><button data-s="fast">Fast</button></div><button id="capclear" class="sm">Clear</button><button class="x" id="capx" aria-label="Close capture">✕</button></header>
   <div class="capbody"><ol id="caplist"></ol><div id="capdet"><p class="mut">Pick a packet to see its layers.</p></div></div></section>

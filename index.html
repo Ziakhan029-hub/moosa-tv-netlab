@@ -230,6 +230,23 @@ button.pri{background:var(--g);border-color:var(--g);color:#06210f}button.pri:ho
 .nocon{display:grid;justify-items:center;text-align:center;gap:8px;padding:34px 18px}.nocon .ico{width:44px;height:44px;color:#8fd3ff}.nocon h3{margin:0;font-size:19px}.nocon p{margin:0;max-width:380px;color:#c7d0d6;line-height:1.5}.nocon code{font-family:var(--mono);color:#9be7ae}
 .putty{font:600 11.5px var(--mono);color:#8fd3ff;padding:6px 10px;border-bottom:1px solid var(--line);background:rgba(127,198,238,.08)}
 @media (max-width:700px){.xpb span{display:none}}
+
+/* SOC */
+#topbar .socb{color:#ff8a80}
+#soc{display:flex;flex-direction:column;gap:10px}
+#soc header{display:flex;align-items:center;gap:14px;flex-wrap:wrap}#soc h2{font-size:20px;margin:0}
+.socK{display:flex;gap:8px;flex-wrap:wrap;flex:1}.socK span{background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:8px;padding:4px 10px;font:500 12px/1.4 var(--f);color:var(--mut)}.socK b{color:var(--ink);font-variant-numeric:tabular-nums;margin-left:4px}.socK .r b{color:var(--r)}.socK .g b{color:var(--g)}
+.socg{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(260px,1fr);grid-template-rows:minmax(0,1.25fr) minmax(0,1fr);gap:12px;flex:1;min-height:0}
+.socmap{background:radial-gradient(120% 120% at 50% 40%,#0c1a1f,#05090b);border:1px solid var(--line);border-radius:12px;overflow:hidden;min-height:0}.socmap svg{width:100%;height:100%;display:block}
+.socside{grid-row:1/3;grid-column:2;background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:12px;overflow:auto;display:flex;flex-direction:column;gap:8px}
+.socside h3{margin:4px 0 0;font:600 12px/1 var(--f);letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}.socside input{flex:1;min-width:0}
+.socev{background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px;min-height:0}
+.socev .scroll{overflow:auto;flex:1;min-height:0}.socbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.socbar input{flex:1;min-width:180px}
+#socT td{font:12px/1.35 ui-monospace,Menlo,monospace;vertical-align:top}#socT td.t{color:var(--mut);white-space:nowrap}#socT td.d{white-space:nowrap}
+.sev{display:inline-block;min-width:44px;text-align:center;border-radius:5px;padding:1px 6px;font:600 10px/1.5 var(--f)}.sev.c{background:#ff453a33;color:#ff8a80}.sev.w{background:#ffb02033;color:#ffc861}.sev.i{background:#5b8cff26;color:#9db7ff}
+#socMsg.ok{color:var(--g)}#socMsg.bad{color:var(--a)}
+@media (max-width:820px){.socg{grid-template-columns:1fr;grid-template-rows:auto auto auto}.socside{grid-row:auto;grid-column:auto}.socmap{height:240px}}
+.socbar label{display:flex;align-items:center;gap:6px;white-space:nowrap;flex:0 0 auto}.socbar label input{width:auto;flex:0 0 auto}
 </style>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
  <symbol id="i-hand" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" d="M8 12V5.5a1.5 1.5 0 0 1 3 0V11m0-6.5a1.5 1.5 0 0 1 3 0V11m0-5a1.5 1.5 0 0 1 3 0v6.5m0-3a1.5 1.5 0 0 1 3 0V15a7 7 0 0 1-7 7h-1.5a6 6 0 0 1-4.7-2.3L4 15.2a1.6 1.6 0 0 1 2.5-2L8 15"/></symbol>
@@ -259,7 +276,7 @@ button.pri{background:var(--g);border-color:var(--g);color:#06210f}button.pri:ho
   <div id="guide" hidden><div class="gc"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l7.5 17-7.5-4.2-7.5 4.2z"/></svg></div><div class="gt"><span id="gStep"></span><b id="gName"></b><span id="gSub"></span></div></div>
   <section id="ticket" hidden></section>
   <button id="tkMin" class="tkmin" aria-label="Collapse ticket">▾</button>
-  <nav id="topbar"><div id="xpb" class="xpb" title="Experience and rank"></div><button id="bMis">Tickets</button><button id="bMap">Map <kbd>M</kbd></button><button id="bCap">Packets <kbd>P</kbd></button><button id="bAi" class="ai">Mentor <kbd>H</kbd></button><button id="bSet" aria-label="Settings">⚙</button></nav>
+  <nav id="topbar"><div id="xpb" class="xpb" title="Experience and rank"></div><button id="bMis">Tickets</button><button id="bMap">Map <kbd>M</kbd></button><button id="bCap">Packets <kbd>P</kbd></button><button id="bSoc" class="socb">SOC <kbd>O</kbd></button><button id="bAi" class="ai">Mentor <kbd>H</kbd></button><button id="bSet" aria-label="Settings">⚙</button></nav>
   <div id="carry" hidden></div>
   <div id="hotbar"></div>
   <div id="tester" hidden></div>
@@ -270,6 +287,10 @@ button.pri{background:var(--g);border-color:var(--g);color:#06210f}button.pri:ho
  <aside id="panel" hidden></aside>
  <section id="map" class="ov" hidden><header><h2>Logical map</h2><div class="leg"><span><i style="background:#2e7ad1"></i>Cat6</span><span><i style="background:#f29a1d"></i>Fiber</span><span><i class="dash"></i>Wi-Fi</span><span><i style="background:#ff453a"></i>Down</span><span class="sep"></span><span><i class="p" style="background:#ffbf26"></i>ARP</span><span><i class="p" style="background:#34d4ff"></i>ICMP</span><span><i class="p" style="background:#c07bff"></i>DHCP</span><span><i class="p" style="background:#5b8cff"></i>DNS</span><span><i class="p" style="background:#40e070"></i>HTTP</span></div><button class="x" id="mapx" aria-label="Close map">✕</button></header>
   <div class="mapbox"><svg id="msvg" viewBox="0 0 1000 620" preserveAspectRatio="xMidYMid meet"></svg></div><p class="note">Click a device to open it. Packets move here at the same moment they move along the real cables.</p></section>
+ <section id="soc" class="ov" hidden><header><h2>Security Operations Center</h2><div id="socK" class="socK"></div><button class="x" id="socx" aria-label="Close SOC">✕</button></header>
+  <div class="socg"><div class="socmap"><svg id="tsvg" viewBox="0 0 1000 440" preserveAspectRatio="xMidYMid meet"></svg></div>
+   <div class="socside"><h3>Top sources</h3><table id="socTop" class="ptab"></table><h3>Report an incident</h3><form id="socRep" class="inline"><input id="socIn" placeholder="Attacker IP or infected host" aria-label="Incident answer"><button class="pri">Report</button></form><p id="socMsg" class="note">Read the evidence, then name the source.</p></div>
+   <div class="socev"><div class="socbar"><input id="socF" placeholder="Filter events, e.g. LOGIN_FAILED, DNS query, 198.51" aria-label="Filter events"><label class="tl"><input type="checkbox" id="socSec" checked> Security events only</label></div><div class="scroll"><table id="socT" class="ptab"></table></div></div></div></section>
  <section id="cap" hidden><header><h2>Packet capture</h2><div id="capf" class="seg2"><button data-f="all" class="on">All</button><button data-f="arp">ARP</button><button data-f="icmp">ICMP</button><button data-f="dhcp">DHCP</button><button data-f="dns">DNS</button><button data-f="http">HTTP</button><button data-f="drop">Drops</button></div>
   <div id="spd" class="seg2"><button data-s="slow">Slow</button><button data-s="normal">Normal</button><button data-s="fast">Fast</button></div><button id="capclear" class="sm">Clear</button><button class="x" id="capx" aria-label="Close capture">✕</button></header>
   <div class="capbody"><ol id="caplist"></ol><div id="capdet"><p class="mut">Pick a packet to see its layers.</p></div></div></section>
@@ -309,7 +330,7 @@ let macSeq=0x1a2b00;
 const mkMac=()=>{macSeq+=7;const h=('000000'+macSeq.toString(16)).slice(-6);return '00:1e:'+h.slice(0,2)+':'+h.slice(2,4)+':'+h.slice(4)+':'+((macSeq*13)&255).toString(16).padStart(2,'0')};
 const clone=o=>typeof structuredClone==="function"?structuredClone(o):JSON.parse(JSON.stringify(o));
 
-const S={devs:[],links:[],ev:[],vis:[],log:[],cap:[],now:0,hop:.38,speed:1,flags:{},waiters:new Map(),seq:1,listeners:[]};
+const S={devs:[],links:[],ev:[],vis:[],log:[],cap:[],now:0,hop:.38,speed:1,flags:{},waiters:new Map(),seq:1,listeners:[],threat:{on:false,actors:[],ev:[],dnslog:false}};
 const emit=(type,data)=>{if(type==='links'||type==='cfg'||type==='reset')S.stpDirty=true;for(const f of S.listeners)try{f(type,data)}catch(e){console.warn(e)}};
 
 /* ---------- models ---------- */
@@ -400,7 +421,8 @@ function tick(dt){const end=S.now+dt*S.speed;while(S.ev.length&&S.ev[0].t<=end){
  for(const d of S.devs)if(d.pending.length)d.pending=d.pending.filter(p=>{if(p.dl<S.now){log(d,p.ifc,'drop',`ARP for ${n2ip(p.nh)} timed out, packet dropped`,p.pkt,true);return false}return true});
  const keep=[];for(const v of S.vis)if(v.t1>S.now-.05)keep.push(v);S.vis=keep;
  if(Math.floor(S.now/2)!==Math.floor((S.now-dt*S.speed)/2))ospfWatch();
- if(Math.floor(S.now)!==Math.floor(S.now-dt*S.speed)){hsrpWatch();v6Watch();ntpWatch()}
+ if(Math.floor(S.now)!==Math.floor(S.now-dt*S.speed)){hsrpWatch();v6Watch();ntpWatch();beaconTick()}
+ if(Math.floor(S.now*4)!==Math.floor((S.now-dt*S.speed)*4))threatTick()
  for(const d of S.devs)if(d.pend6.length)d.pend6=d.pend6.filter(q=>{if(q.dl<S.now){log(d,q.ifc,'drop',`Neighbor discovery for ${fmt6(q.nh)} failed, packet dropped`,{ip6:q.pkt},true);return false}return true})}
 
 /* ---------- logging ---------- */
@@ -412,11 +434,12 @@ function summary(fr){if(fr.ip6)return sum6(fr.ip6);if(fr.arp)return fr.arp.op===
  if(p.http)return p.http.status?`HTTP ${p.http.status} ${s} → ${t}`:`HTTP GET http://${p.http.host}${p.http.path||'/'} → ${t}`;
  if(p.vty)return p.vty.ans?`${p.vty.kind.toUpperCase()} ${p.vty.ok?'accept':'refused'} ${s} → ${t}`:`${p.vty.kind.toUpperCase()} connect ${s} → ${t}:${p.dport}`;
  if(p.rst)return `TCP RST ${s} → ${t}`;
+ if(p.scan)return `TCP SYN ${s} → ${t}:${p.dport} (port scan)`;
  if(p.syslog)return `Syslog ${p.syslog.dev} → ${t}: ${p.syslog.text.slice(0,60)}`;
  if(p.ntp)return p.ntp.ans?`NTP reply ${s} → ${t} (stratum ${p.ntp.stratum})`:`NTP request ${s} → ${t}`;
  if(p.snmp)return p.snmp.ans?`SNMP response ${s} → ${t}`:`SNMP ${p.snmp.op==='set'?'set':'get'} ${s} → ${t} community "${p.snmp.comm}" (plain text)`;
  return `IP ${s} → ${t}`}
-function proto(fr){if(fr.ip6)return /^(ns|na|rs|ra)$/.test(fr.ip6.icmp6.type)?'arp':'icmp';if(fr.arp)return 'arp';const p=fr.ip;if(!p)return 'eth';if(p.icmp)return 'icmp';if(p.dhcp)return 'dhcp';if(p.dns)return 'dns';if(p.http)return 'http';if(p.vty)return 'ssh';if(p.syslog||p.ntp||p.snmp)return 'udp';return 'ip'}
+function proto(fr){if(fr.ip6)return /^(ns|na|rs|ra)$/.test(fr.ip6.icmp6.type)?'arp':'icmp';if(fr.arp)return 'arp';const p=fr.ip;if(!p)return 'eth';if(p.icmp)return 'icmp';if(p.dhcp)return 'dhcp';if(p.dns)return 'dns';if(p.http)return 'http';if(p.atk)return 'atk';if(p.vty)return 'ssh';if(p.syslog||p.ntp||p.snmp)return 'udp';return 'ip'}
 function log(d,f,kind,text,fr,drop){S.log.push({t:S.now,dev:d.name,ifc:f?f.name:'',kind,text,fr:fr?clone(fr):null,drop:!!drop});if(S.log.length>400)S.log.splice(0,S.log.length-400);
  if(d&&d.logging&&d.logging.hosts.length&&text[0]==='%')sysFwd(d,text);emit('log')}
 const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
@@ -482,6 +505,20 @@ function daiOk(d,f,v,fr){const a=fr.arp;const b=d.snoop.on&&d.snoop.vlans.includ
  d.dai.drops++;S.flags['daidrop:'+d.name]=true;log(d,f,'drop',`%SW_DAI-4-DHCP_SNOOPING_DENY: 1 Invalid ARPs (${a.op==='req'?'Req':'Res'}) on ${f.name}, vlan ${v}.([${a.sha}/${n2ip(a.spa)}] no matching DHCP snooping binding)`,fr,true);emit('flags');return false}
 function arpAttack(d){if(!d.attack||!linkUp(d.ifs[0]))return;const f=d.ifs[0],gw=d.attack.spoof;
  sendFrame(d,f,{src:f.mac,dst:BC,arp:{op:'rep',spa:gw,sha:f.mac,tpa:gw,tha:BC}});later(1.5,()=>arpAttack(d))}
+/* ---------- threats: live attackers on the Internet, an infected PC ---------- */
+function threatEv(p,blocked){const a=S.threat.actors.find(x=>x.ip===n2ip(p.src));S.threat.ev.push({t:S.now,src:p.src,port:p.dport,kind:a?a.kind:'scan',blocked});if(S.threat.ev.length>300)S.threat.ev.shift();
+ if(a){a.sent=(a.sent||0)+1;if(blocked){a.blocked=(a.blocked||0)+1;a.lastBlock=S.now}else a.lastHit=S.now}}
+const PASSWORDS=['admin','123456','password','cisco','root','admin123','letmein','qwerty','P@ssw0rd','changeme','cisco123','toor','12345678','welcome'];
+function threatTick(){const T=S.threat;if(!T.on)return;const isp=S.devs.find(d=>d.type==='isp');if(!isp)return;const f=isp.ifs.find(x=>x.ip&&linkUp(x));if(!f)return;
+ for(const a of T.actors){if(S.now<a.start||a.stop&&S.now>a.stop||S.now<(a.next||0))continue;a.next=S.now+a.rate*(.7+Math.random()*.6);const id=S.seq++;
+  const p={src:ip2n(a.ip),dst:ip2n(a.target),ttl:50,sport:40000+(id%20000),atk:a.kind};
+  if(a.kind==='ssh'){p.dport=22;p.vty={id,kind:'ssh',user:a.users[(a.n||0)%a.users.length],pass:PASSWORDS[(a.n||0)%PASSWORDS.length]};a.n=(a.n||0)+1}
+  else{p.dport=a.ports[(a.n||0)%a.ports.length];p.scan={id};a.n=(a.n||0)+1}
+  toNh(isp,f,p.dst,p)}
+ if(T.rotate&&!T.rotated){const a=T.actors.find(x=>x.ip===T.rotate.from);if(a&&a.lastBlock&&S.now-a.lastBlock<2&&(a.blocked||0)>=3){T.rotated=true;a.stop=S.now;T.actors.push({...T.rotate.next,start:S.now+5});S.flags['rotated']=true}}}
+function beaconTick(){for(const d of S.devs){const B=d.beacon;if(!B||S.now<(B.next||0)||B.busy)continue;B.next=S.now+B.every;B.busy=true;B.tries=(B.tries||0)+1;
+  http(d,'http://'+B.domain+'/gate.php').then(r=>{B.busy=false;if(r&&r.ok){B.lastOk=S.now;B.oks=(B.oks||0)+1}else B.lastFail=S.now})}
+ for(const d of S.devs){const N=d.browse;if(!N||S.now<(N.next||0)||N.busy)continue;N.next=S.now+N.every;N.busy=true;http(d,'http://'+N.url).then(()=>{N.busy=false})}}
 function psCheck(d,f,fr){const P=f.ps;if(P.macs.some(m=>m.mac===fr.src))return true;
  if(P.macs.length<P.max){P.macs.push({mac:fr.src,sticky:P.sticky});log(d,f,'link',`Port security on ${f.name} learned ${fr.src}${P.sticky?' (sticky)':''}`);emit('cfg',d);return true}
  P.count++;P.last=fr.src;S.flags['psviol:'+d.name+':'+f.name]=true;
@@ -541,7 +578,9 @@ function stpRun(){S.stpDirty=false;ecRun();const sws=S.devs.filter(d=>stpDev(d))
 /* ---------- firewall (transparent bridge) ---------- */
 function fwRx(d,f,fr){const out=d.ifs.find(x=>x!==f);
  if(fr.ip6){log(d,f,'drop',`${d.name} passes IPv4 only in this lab: IPv6 packet dropped`,fr,true);return}
+ if(fr.ip&&fr.ip.atk&&!d.fw.on)threatEv(fr.ip,false);
  if(fr.ip&&d.fw.on){const dir=f.name==='inside'?'out':'in';const r=fwMatch(d,fr.ip,dir);
+  if(fr.ip.atk)threatEv(fr.ip,r==='deny');
   if(r==='deny'){log(d,f,'drop',`Firewall blocked ${summary(fr)}`,fr,true);d.fw.hits=(d.fw.hits||0)+1;return}}
  xmit(out,fr)}
 function fwMatch(d,p,dir){
@@ -687,6 +726,10 @@ function local(d,f,p){
   const V=d.vty,k=p.vty.kind,tr=V.transport,can=d.type==='switch'||d.type==='router'||d.type==='l3switch';let why='';
   if(!can)why='refused';else if(tr==='none'||tr!=='all'&&tr!==k)why='refused';else if(k==='ssh'&&!d.rsa)why='nokeys';else if(k==='ssh'&&V.login!=='local')why='nologin';
   else if(V.acl&&!aclOk(d,V.acl,p))why='acl';else if(k==='telnet'&&!V.login)why='nopass';else if(V.login==='local'&&!Object.keys(d.users).length)why='nousers';
+  if(p.atk){if(why==='acl')log(d,null,'drop',`%SEC_LOGIN-4-ACCESS_DENIED: ${k.toUpperCase()} from ${n2ip(p.src)} refused by access-class ${V.acl}`,null,true);
+   else if(!why){const u=d.users[p.vty.user];if(u&&u.secret===p.vty.pass){S.flags['breach:'+d.name]=true;log(d,null,'drop',`%SEC_LOGIN-5-LOGIN_SUCCESS: Login Success [user: ${p.vty.user}] [Source: ${n2ip(p.src)}] [localport: 22]`,null,true)}
+    else{S.threat.fails=(S.threat.fails||0)+1;log(d,null,'drop',`%SEC_LOGIN-4-LOGIN_FAILED: Login failed [user: ${p.vty.user}] [Source: ${n2ip(p.src)}] [localport: ${p.dport}] [Reason: Login Authentication Failed]`,null,true)}}
+   return}
   ipOut(d,{src:p.dst,dst:p.src,ttl:64,sport:p.dport,dport:p.sport,vty:{id:p.vty.id,kind:k,ans:1,ok:!why,why,login:V.login},reply:true});return}
  if(p.http){if(p.http.status!==undefined||p.rst){wake('http'+p.http.id,p);return}
   if(d.svc.web&&d.svc.web.on){const w=d.svc.web;ipOut(d,{src:p.dst,dst:p.src,ttl:64,sport:80,dport:p.sport,http:{id:p.http.id,status:200,title:w.title,body:w.body,host:p.http.host},reply:true});return}
@@ -729,7 +772,7 @@ function dhcpClient(d,f,p){const m=p.dhcp,st=d.dhcpState;if(!st||m.xid!==st.xid|
   d.dhcpSrv=m.server;log(d,f,'dhcp',`${d.name} got ${n2ip(m.yiaddr)}/${mask2len(m.mask)} from DHCP server ${n2ip(m.server)}`);emit('dhcp',d);S.flags['dhcp:'+d.name]=true}}
 
 /* ---------- DNS ---------- */
-function dnsServe(d,p){const q=p.dns.q.toLowerCase().replace(/\.$/,'');const s=d.svc.dns;let a=null;
+function dnsServe(d,p){const q=p.dns.q.toLowerCase().replace(/\.$/,'');const s=d.svc.dns;let a=null;if(S.threat.dnslog)log(d,null,'dns',`DNS query ${q} (A) from ${n2ip(p.src)}`);
  const rec=(s.records||[]).find(r=>r.name.toLowerCase()===q);if(rec)a=ip2n(rec.ip);
  const answer=a=>ipOut(d,{src:p.dst,dst:p.src,ttl:64,sport:53,dport:p.sport,dns:{id:p.dns.id,q:p.dns.q,qr:1,a},reply:true});
  if(a!==null||!s.fwd)return answer(a);
@@ -740,8 +783,9 @@ function dnsServe(d,p){const q=p.dns.q.toLowerCase().replace(/\.$/,'');const s=d
 const NET_HOSTS={'8.8.8.8':{name:'dns.google',dns:1},'1.1.1.1':{name:'one.one.one.one',dns:1},
  '93.184.216.34':{name:'example.com',web:{title:'Example Domain',body:'This domain is for use in illustrative examples in documents. You reached it through your own network, the router\'s NAT, and the ISP.'}},
  '104.21.48.10':{name:'moosa.tv',web:{title:'moosa.tv',body:'Learning, built to be explored. Your packet crossed the office LAN, the core switch, the edge router (NAT) and the ISP to get here.'}},
- '142.250.1.100':{name:'www.google.com',web:{title:'Search',body:'A search page served from the public Internet.'}}};
-const PUBLIC_DNS={'example.com':'93.184.216.34','www.example.com':'93.184.216.34','moosa.tv':'104.21.48.10','www.moosa.tv':'104.21.48.10','google.com':'142.250.1.100','www.google.com':'142.250.1.100','dns.google':'8.8.8.8'};
+ '142.250.1.100':{name:'www.google.com',web:{title:'Search',body:'A search page served from the public Internet.'}},
+ '198.51.100.200':{name:'cdn-update.xyz',web:{title:'200 OK',body:'{"task":"sleep","next":4}'}}};
+const PUBLIC_DNS={'example.com':'93.184.216.34','www.example.com':'93.184.216.34','moosa.tv':'104.21.48.10','www.moosa.tv':'104.21.48.10','google.com':'142.250.1.100','www.google.com':'142.250.1.100','dns.google':'8.8.8.8','cdn-update.xyz':'198.51.100.200'};
 function ispRx(d,f,p){
  if(isPrivate(p.src)){log(d,f,'drop',`ISP dropped a packet from private address ${n2ip(p.src)}: private IPs are not routable on the Internet (configure NAT)`,{ip:p},true);S.flags.ispPrivateDrop=(S.flags.ispPrivateDrop||0)+1;return}
  const h=NET_HOSTS[n2ip(p.dst)];
@@ -763,7 +807,7 @@ async function ping(d,dst,o={}){const id=S.seq++&0xffff,seq=o.seq||1;
  const t0=S.now;const r=await wait('icmp'+id+'.'+seq,o.timeout||(1+32*S.hop));
  if(!r)return{err:'timeout'};if(r.type===0){S.flags['ping:'+d.name+'>'+n2ip(dst)]=true;S.flags['pingok:'+d.name]=true}
  return{type:r.type,from:r.from,rtt:Math.max(1,Math.round((S.now-t0)*1000/Math.max(1,S.speed)/4)),ttl:r.ttl}}
-async function resolve(d,name){name=name.trim().toLowerCase();const n=ip2n(name);if(n!==null)return{ip:n};
+async function resolve(d,name){name=name.trim().toLowerCase();if(isHostT(d.type)&&!d.ifs.some(f=>linkUp(f)))return{err:'down'};const n=ip2n(name);if(n!==null)return{ip:n};
  if(!d.dns)return{err:'nodns'};const id=S.seq++;const src=srcFor(d,d.dns);if(!src)return{err:'noroute'};
  ipOut(d,{src,dst:d.dns,ttl:64,sport:49152+(id%1000),dport:53,dns:{id,q:name}});const r=await wait('dns'+id,1+50*S.hop);
  if(!r)return{err:'timeout'};if(!r.a)return{err:'nx'};S.flags['dns:'+d.name+':'+name]=true;return{ip:r.a,server:d.dns}}
@@ -854,10 +898,10 @@ function wifiJoin(lap,ssid,pass){const w=lap.ifs.find(f=>f.kind==='wifi');if(!w)
  log(lap,w,'link',`${lap.name} joined Wi-Fi "${ssid}" on ${ap.name}`);onLinkChange(w);emit('links');return null}
 function scan(){return S.devs.filter(d=>d.type==='ap'&&d.wifi.on&&d.wifi.ssid).map(d=>({ssid:d.wifi.ssid,secure:!!d.wifi.pass,ap:d.name}))}
 
-function reset(){ospfSeen=new Map();hsrpAct.clear();raSig.clear();S.devs=[];S.links=[];S.ev=[];S.vis=[];S.log=[];S.cap=[];S.now=0;S.flags={};S.waiters.clear();emit('reset')}
+function reset(){ospfSeen=new Map();S.threat={on:false,actors:[],ev:[],dnslog:false};hsrpAct.clear();raSig.clear();S.devs=[];S.links=[];S.ev=[];S.vis=[];S.log=[];S.cap=[];S.now=0;S.flags={};S.waiters.clear();emit('reset')}
 
 return{S,BC,ip2n,n2ip,len2mask,mask2len,validMask,same,net,isPrivate,mkDev,dev,ifByName,normIf,svi,l3ifs,ifUp,linkUp,peer,carries,connect,disconnect,
- tick,later,log,summary,vtyOpen,clockStr,sevOf,ntpWatch,snmpReq,arpAttack,vlRange,parse6,parse6p,fmt6,net6,eui64,llOf,isLL,addrs6,glob6,routes6,lookup6,ping6,sendRS,v6Watch,isMine6,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
+ tick,later,log,summary,vtyOpen,threatTick,clockStr,sevOf,ntpWatch,snmpReq,arpAttack,vlRange,parse6,parse6p,fmt6,net6,eui64,llOf,isLL,addrs6,glob6,routes6,lookup6,ping6,sendRS,v6Watch,isMine6,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
  on:f=>S.listeners.push(f),emit}
 })();
 
@@ -917,6 +961,10 @@ function build(){NL.reset();const D=NL.mkDev;
 const d=n=>NL.dev(n);const ip=(n,i)=>NL.n2ip((NL.dev(n).ifs[i||0]||{}).ip||0);
 const roComm=()=>{const c=d('CORE');for(const[k,v]of Object.entries(c.snmp.comms)){if(v.mode!=='ro'||!v.acl||/^(public|private)$/i.test(k))continue;const A=c.acls[v.acl];if(!A)continue;
  if(NL.aclOk(c,v.acl,{src:NL.ip2n('10.0.99.10')})&&!NL.aclOk(c,v.acl,{src:NL.ip2n('10.0.10.101')}))return k}return null};
+const reportList=m=>(typeof m.report==='function'?m.report():m.report||[]).map(x=>String(x).toLowerCase());
+const reportOk=(m,v)=>reportList(m).includes(String(v).toLowerCase());
+const reported=m=>reportList(m).some(v=>F('report:'+v));
+const pk=(src,dst,port,extra)=>({src:NL.ip2n(src),dst:NL.ip2n(dst),dport:port,...extra});
 const inNet=(n,pre,ifn)=>{const x=NL.dev(n);const f=ifn?NL.ifByName(x,ifn):x.ifs[0];return !!f&&!!f.ip&&NL.n2ip(f.ip).startsWith(pre)};
 const F=k=>!!NL.S.flags[k];
 const pairUp=(a,an,b,bn)=>{const f=NL.ifByName(d(a),an);const o=f&&NL.peer(f);return !!o&&o.dev.name===b&&(!bn||o.name===bn)&&NL.linkUp(f)};
@@ -1117,6 +1165,29 @@ const MISSIONS=[
   ['Add a read-only community limited by a standard ACL to 10.0.99.10',()=>roComm()!==null],
   ['snmpwalk works from SRV-DNS, and STAFF-PC1 gets no answer with the same community',()=>{const c=roComm();return !!c&&F('snmp:SRV-DNS>CORE:'+c)&&F('snmpfail:STAFF-PC1>CORE:'+c)}]],
  hints:['On SRV-DNS: snmpset -v2c -c public 10.0.99.1 sysLocation.0 s "hacked". Then snmpwalk -v2c -c public 10.0.99.1. The packet capture shows the community in plain text.','On CORE: conf t → no snmp-server community public → access-list 20 permit host 10.0.99.10','snmp-server community Mon1tor-RO ro 20. Then snmpwalk -v2c -c Mon1tor-RO 10.0.99.1 from SRV-DNS and from STAFF-PC1.']},
+{id:'m25',title:'Under attack',lvl:'SOC: threat response',who:'Security team',
+ story:'A contractor asked for SSH to R1 from home, so FW1 now lets TCP 22 in. Within minutes the Internet found it. Open the SOC screen (O): the threat map shows who is hitting the school, and the events show what they try. Find the brute-force attacker, block it, then close the hole for good.',
+ report:['198.51.100.66'],
+ setup(){const r=d('R1');r.domain='moosa.local';r.rsa=true;r.users={admin:{secret:'Lab-2026',priv:15}};r.vty={login:'local',transport:'ssh',pass:''};
+  d('FW1').fw.rules.push({action:'allow',dir:'in',proto:'tcp',src:'any',dst:'203.0.113.2',port:22});
+  const T=NL.S.threat;T.on=true;T.actors=[{ip:'198.51.100.66',label:'Hosting provider (EU)',region:'eu',kind:'ssh',rate:1.4,start:3,target:'203.0.113.2',users:['admin','root','cisco']},
+   {ip:'192.0.2.45',label:'Cloud VPS (US)',region:'us',kind:'scan',rate:.9,start:2,target:'203.0.113.2',ports:[21,23,25,53,80,110,135,139,443,445,1433,3306,3389,5900,8080]}];
+  T.rotate={from:'198.51.100.66',next:{ip:'198.51.100.77',label:'Botnet node (Asia)',region:'asia',kind:'ssh',rate:1.2,target:'203.0.113.2',users:['admin','root']}}},
+ goals:[['Open the SOC screen (O) and watch the threat map',()=>F('soc:open')],
+  ['Report the IP that is guessing passwords on R1',()=>reported(SC.MISSIONS.find(x=>x.id==='m25'))],
+  ['Block 198.51.100.66 on FW1 (the deny must sit above the SSH allow)',()=>NL.fwMatch(d('FW1'),pk('198.51.100.66','203.0.113.2',22,{vty:{}}),'in')==='deny'],
+  ['Close the hole: SSH to R1 only from inside (access-class) or remove the allow',()=>{const r=d('R1'),p=pk('198.51.100.77','203.0.113.2',22,{vty:{}});return NL.fwMatch(d('FW1'),p,'in')==='deny'||!!r.vty.acl&&!NL.aclOk(r,r.vty.acl,p)&&NL.aclOk(r,r.vty.acl,{src:NL.ip2n('10.0.99.10')})}]],
+ hints:['In the SOC, filter the events for LOGIN_FAILED. One source keeps trying admin/root with common passwords; the scanner on other ports is already blocked by the firewall.','Open FW1 → Rules: deny · in · tcp · source 198.51.100.66/32 · port 22, then press ↑ so it sits above the allow rule. First match wins.','Attackers change address. On R1: access-list 10 permit 10.0.0.0 0.255.255.255 → line vty 0 4 → access-class 10 in. Or delete the FW1 allow rule for port 22.']},
+{id:'m26',title:'A beacon in the office',lvl:'SOC: log hunting',who:'Security team',
+ story:'The firewall shows a small, steady trickle of web requests to an address nobody recognises. One office PC is probably infected and checks in with its controller every few seconds. DNS query logging is now on at SRV-DNS, and it feeds the SOC. Hunt through the normal browsing, find the infected PC, cut the channel and isolate it.',
+ report:()=>{const f=d('STAFF-PC3').ifs[0];return['STAFF-PC3'].concat(f.ip?[NL.n2ip(f.ip)]:[])},
+ setup(){NL.S.threat.dnslog=true;d('STAFF-PC3').beacon={domain:'cdn-update.xyz',every:4,next:2};
+  d('STAFF-PC1').browse={url:'example.com',every:9,next:3};d('STAFF-PC2').browse={url:'intranet.moosa.local',every:11,next:5};d('RECEPTION').browse={url:'moosa.tv',every:13,next:7}},
+ goals:[['In the SOC filter for "DNS query" and report the infected PC',()=>reported(SC.MISSIONS.find(x=>x.id==='m26'))],
+  ['Cut the channel: sinkhole cdn-update.xyz to 0.0.0.0 on SRV-DNS, or deny 198.51.100.200 on FW1',()=>((d('SRV-DNS').svc.dns.records||[]).some(r=>r.name.toLowerCase()==='cdn-update.xyz'&&r.ip==='0.0.0.0'))||NL.fwMatch(d('FW1'),pk('203.0.113.2','198.51.100.200',80,{http:{}}),'out')==='deny'],
+  ['Isolate STAFF-PC3: shut its switch port or move it to quarantine VLAN 999',()=>{const o=NL.peer(d('STAFF-PC3').ifs[0]);return !o||!o.admin||!!o.err||o.sw&&o.sw.vlan!==10}],
+  ['The next beacon fails, and none has got out for 10 seconds',()=>{const B=d('STAFF-PC3').beacon,G=SC.MISSIONS.find(x=>x.id==='m26').goals;return !!B&&(G[1][1]()||G[2][1]())&&(B.lastFail||0)>(B.lastOk||0)&&NL.S.now-(B.lastOk||0)>10}]],
+ hints:['SOC → filter "DNS query". Normal browsing is irregular; one address asks for the same odd domain again and again, like clockwork. Match the address to a PC (ipconfig, or show mac address-table on ASW1).','SRV-DNS → DNS tab: add cdn-update.xyz with address 0.0.0.0 (a sinkhole). Or FW1: deny · out · tcp · destination 198.51.100.200/32.','On ASW1: interface fa0/3 → shutdown (or switchport access vlan 999). Then wait: the beacon keeps failing.']},
 {id:'sandbox',title:'Free play',lvl:'Sandbox',who:'You',story:'The whole office network works. Break it, rebuild it, trace packets, try your own designs.',setup(){},goals:[],hints:['Try: traceroute 8.8.8.8 from a staff PC, then watch the packets in the map view (M).']}
 ];
 // Guide arrow: which device each goal happens at. A function gets {carry:'DEVICE the held cable starts at'}.
@@ -1124,12 +1195,12 @@ const GO={m1:[c=>c.carry==='RECEPTION'?'ASW2':'RECEPTION','RECEPTION','RECEPTION
  m2:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m3:['ASW1','ASW1','GUEST-KIOSK','GUEST-KIOSK'],m4:['R1','R1','R1','STAFF-PC1'],
  m5:['STAFF-PC2','SRV-DNS','STAFF-PC2'],m6:['AP1','LAPTOP','LAPTOP'],m7:['CORE','CORE','CORE','GUEST-KIOSK'],
  m8:[c=>c.carry==='CORE'?'ASW2':'CORE','ASW2','RECEPTION','RECEPTION'],
- m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],m12:['R1','R1','CORE','STAFF-PC1'],m13:[c=>c.carry==='R1'?'ASW2':'R1','R1','R1','RECEPTION'],m14:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW1','CORE','RECEPTION'],m23:['SRV-DNS','CORE','R1','SRV-DNS'],m24:['SRV-DNS','CORE','CORE','SRV-DNS'],m21:['STAFF-PC2','ASW1','ASW1','STAFF-PC2'],m22:['STAFF-PC1','ASW1','ASW1','STAFF-PC1'],m19:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m20:['R1','CORE','R1','STAFF-PC1'],m16:['CORE','CORE','STAFF-PC1','SRV-DNS'],m17:['R1','FW1','ISP-ONT'],m18:['CORE','CORE','R1','CORE'],m15:[c=>c.carry==='CORE'?'ASW1':'CORE','ASW1','CORE','STAFF-PC1'],
+ m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],m12:['R1','R1','CORE','STAFF-PC1'],m13:[c=>c.carry==='R1'?'ASW2':'R1','R1','R1','RECEPTION'],m14:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW1','CORE','RECEPTION'],m25:['FW1','FW1','FW1','R1'],m26:['SRV-DNS','SRV-DNS','ASW1','STAFF-PC3'],m23:['SRV-DNS','CORE','R1','SRV-DNS'],m24:['SRV-DNS','CORE','CORE','SRV-DNS'],m21:['STAFF-PC2','ASW1','ASW1','STAFF-PC2'],m22:['STAFF-PC1','ASW1','ASW1','STAFF-PC1'],m19:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m20:['R1','CORE','R1','STAFF-PC1'],m16:['CORE','CORE','STAFF-PC1','SRV-DNS'],m17:['R1','FW1','ISP-ONT'],m18:['CORE','CORE','R1','CORE'],m15:[c=>c.carry==='CORE'?'ASW1':'CORE','ASW1','CORE','STAFF-PC1'],
  m11:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW2','RECEPTION']};
 // a port-security violation means the kiosk must prove it works again afterwards
 NL.on(t=>{if(t==='psviol')delete NL.S.flags['http:GUEST-KIOSK:example.com'];if(t==='hsrp')delete NL.S.flags['http:STAFF-PC1:example.com']});
 for(const m of MISSIONS)m.go=GO[m.id]||[];
-return{build,MISSIONS,probe}})();
+return{build,MISSIONS,probe,reportOk}})();
 
 /* ===== CLI: IOS-style for network devices, Windows-style for hosts ===== */
 const CLI=(()=>{const{ip2n:I,n2ip:N,len2mask,mask2len,S}=NL;
@@ -2200,9 +2271,9 @@ cv.addEventListener('contextmenu',e=>e.preventDefault());
 function look(dx,dy){const s=.0022*CFG.sens;st.yaw+=dx*s;st.pitch-=dy*s*(CFG.invert?-1:1);st.pitch=Math.max(-1.45,Math.min(1.45,st.pitch))}
 const typing=()=>{const a=document.activeElement;return a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.tagName==='SELECT'||a.isContentEditable)};
 window.addEventListener('keydown',e=>{if(typing()){if(e.key==='Escape')document.activeElement.blur();return}const k=e.key.toLowerCase();
- if(k==='escape'){if(!$('#bag').hidden)toggleBag(false);else if(st.panel)closePanel();else if(st.mapOpen)toggleMap(false);else if(st.capOpen)toggleCap(false);else if(st.aiOpen)toggleAi(false);else if(!$('#missions').hidden)$('#missions').hidden=true;else if(!$('#settings').hidden)$('#settings').hidden=true;return}
+ if(k==='escape'){if(!$('#bag').hidden)toggleBag(false);else if(st.panel)closePanel();else if(st.socOpen)toggleSoc(false);else if(st.mapOpen)toggleMap(false);else if(st.capOpen)toggleCap(false);else if(st.aiOpen)toggleAi(false);else if(!$('#missions').hidden)$('#missions').hidden=true;else if(!$('#settings').hidden)$('#settings').hidden=true;return}
  if(!st.started)return;
- if(k==='m'){toggleMap();return}if(k==='p'){toggleCap();return}if(k==='h'){toggleAi();return}
+ if(k==='o'){toggleSoc();return}if(k==='m'){toggleMap();return}if(k==='p'){toggleCap();return}if(k==='h'){toggleAi();return}
  if(k==='b'){toggleBag();return}
  if(st.panel||st.mapOpen)return;
  st.keys[k]=true;if(/^[1-9]$/.test(k)&&TOOLS[+k-1])setTool(TOOLS[+k-1][0]);if(k==='e'&&st.hover)openPanel(st.hover.dev);if(k==='q'){st.pending=null;toast('Cable dropped.')}
@@ -2369,11 +2440,41 @@ function apTab(d,B){const w=d.wifi;const cl=d.ifs.filter(f=>f.kind==='wifi'&&f.l
 /* firewall */
 function fwTab(d,B){const F=d.fw;B.innerHTML=`<div class="form"><label class="tl"><span class="tog"><input type="checkbox" id="fw_on" ${F.on?'checked':''}><span></span></span>Filtering on</label>
  <label>Default policy<select id="fw_def"><option value="stateful" ${F.def==='stateful'?'selected':''}>Stateful: allow out, allow replies in</option><option value="allow" ${F.def==='allow'?'selected':''}>Allow everything</option><option value="deny" ${F.def==='deny'?'selected':''}>Deny everything</option></select></label></div>
- <div class="scroll"><table class="ptab"><thead><tr><th>#</th><th>Action</th><th>Dir</th><th>Proto</th><th>Source</th><th>Destination</th><th>Port</th><th></th></tr></thead><tbody>${F.rules.map((r,i)=>`<tr><td>${i+1}</td><td class="${r.action==='deny'?'warn':'okc'}">${r.action}</td><td>${r.dir}</td><td>${r.proto}</td><td>${esc(r.src)}</td><td>${esc(r.dst)}</td><td>${r.port||'any'}</td><td class="r"><button class="sm" data-fr="${i}">Delete</button></td></tr>`).join('')||'<tr><td colspan="8" class="mut">No rules: only the default policy applies.</td></tr>'}</tbody></table></div>
+ <div class="scroll"><table class="ptab"><thead><tr><th>#</th><th>Action</th><th>Dir</th><th>Proto</th><th>Source</th><th>Destination</th><th>Port</th><th></th></tr></thead><tbody>${F.rules.map((r,i)=>`<tr><td>${i+1}</td><td class="${r.action==='deny'?'warn':'okc'}">${r.action}</td><td>${r.dir}</td><td>${r.proto}</td><td>${esc(r.src)}</td><td>${esc(r.dst)}</td><td>${r.port||'any'}</td><td class="r">${i?`<button class="sm" data-fu="${i}" aria-label="Move up">↑</button> `:''}<button class="sm" data-fr="${i}">Delete</button></td></tr>`).join('')||'<tr><td colspan="8" class="mut">No rules: only the default policy applies.</td></tr>'}</tbody></table></div>
  <form id="fwf" class="inline wrap"><select id="r_a" aria-label="Action"><option>deny</option><option>allow</option></select><select id="r_d" aria-label="Direction"><option value="out">out (LAN→Internet)</option><option value="in">in (Internet→LAN)</option><option value="any">any</option></select><select id="r_p" aria-label="Protocol"><option>any</option><option>tcp</option><option>udp</option><option>icmp</option></select><input id="r_s" placeholder="source any or 10.0.20.0/24" aria-label="Source"><input id="r_t" placeholder="dest any or 93.184.216.34/32" aria-label="Destination"><input id="r_o" placeholder="port" style="width:70px" aria-label="Port"><button class="pri">Add rule</button></form>
  <p class="note">Rules are checked top to bottom; the first match wins. Blocked: ${F.hits||0} packets. Tip: deny out tcp to 93.184.216.34/32 port 80 blocks example.com.</p>`;
- $('#fw_on').onchange=e=>F.on=e.target.checked;$('#fw_def').onchange=e=>F.def=e.target.value;$$('[data-fr]').forEach(b=>b.onclick=()=>{F.rules.splice(+b.dataset.fr,1);renderPanel()});
+ $('#fw_on').onchange=e=>F.on=e.target.checked;$('#fw_def').onchange=e=>F.def=e.target.value;$$('[data-fr]').forEach(b=>b.onclick=()=>{F.rules.splice(+b.dataset.fr,1);renderPanel()});$$('[data-fu]').forEach(b=>b.onclick=()=>{const i=+b.dataset.fu;[F.rules[i-1],F.rules[i]]=[F.rules[i],F.rules[i-1]];renderPanel()});
  $('#fwf').onsubmit=e=>{e.preventDefault();const r={action:$('#r_a').value,dir:$('#r_d').value,proto:$('#r_p').value,src:$('#r_s').value.trim()||'any',dst:$('#r_t').value.trim()||'any',port:+$('#r_o').value||0};F.rules.push(r);renderPanel()}}
+
+/* ---------- SOC ---------- */
+const WMAP=['............................................................','.......#######........##...........#######..................','....###########.....#.....######.##############.#####.......','..#############..........#######################.......#....','..###########...........##..#######################.........','....#########...........#######################.##..........','.....########..........########################.............','......######...........#####...##############...............','.......####............######.....##########.....#..........','........###.............######.....#######..#....##.........','.........###.............#####......####.....#..............','..........#####...........####.......##........##...........','...........#######.........###.................####.........','............######..........#..................######.......','............#####...............................#####.......','............####...................................#........','............###.............................................','.............##.............................................','............................................................','............................................................'];
+const CW=1000/60,CH=440/20,HOME=[35*CW,8.6*CH];let socT=0,socEvKey='';
+const regionPos=r=>({eu:[28.5*CW,3.6*CH],us:[11*CW,5.2*CH],asia:[46*CW,9.6*CH],sa:[16*CW,13*CH],af:[28*CW,11*CH]}[r]||[30*CW,2*CH]);
+function toggleSoc(v){st.socOpen=v===undefined?!st.socOpen:v;if(st.socOpen&&document.pointerLockElement)document.exitPointerLock();$('#soc').hidden=!st.socOpen;
+ if(st.socOpen){NL.S.flags['soc:open']=true;NL.emit('flags');socEvKey='';drawSocStatic();drawSoc()}}
+function drawSocStatic(){let s='<defs><radialGradient id="hm"><stop offset="0" stop-color="#34c759" stop-opacity=".55"/><stop offset="1" stop-color="#34c759" stop-opacity="0"/></radialGradient></defs>';
+ for(let x=0;x<=1000;x+=1000/12)s+=`<line x1="${x}" y1="0" x2="${x}" y2="440" stroke="#123038" stroke-width="1"/>`;for(let y=0;y<=440;y+=440/6)s+=`<line x1="0" y1="${y}" x2="1000" y2="${y}" stroke="#123038" stroke-width="1"/>`;
+ WMAP.forEach((row,r)=>[...row].forEach((c,i)=>{if(c==='#')s+=`<circle cx="${(i+.5)*CW}" cy="${(r+.5)*CH}" r="3.1" fill="#1f5560"/>`}));
+ s+=`<circle cx="${HOME[0]}" cy="${HOME[1]}" r="30" fill="url(#hm)"/><circle cx="${HOME[0]}" cy="${HOME[1]}" r="6" fill="#34c759"/><text x="${HOME[0]+12}" y="${HOME[1]+22}" fill="#bfe9c9" font-size="14" font-family="Inter Tight,system-ui">School · 203.0.113.2</text><g id="tarcs"></g><g id="tsrc"></g>`;$('#tsvg').innerHTML=s}
+const SECRX=/%|Firewall|DNS query|captured|LOGIN|ARP|DHCP_SNOOP|psecure|SNMP|blocked|denied|refused|attack|spoof/i;
+const sevClass=t=>{const m=String(t).match(/^%[A-Z0-9_]+-(\d)-/);const n=m?+m[1]:/captured|blocked|denied|Firewall/i.test(t)?4:6;return n<=3?['c','crit']:n<=4?['w','warn']:['i','info']};
+function drawSoc(){const S=NL.S,T=S.threat,now=S.now;const win=T.ev.filter(e=>now-e.t<60);const fails=S.log.filter(l=>/LOGIN_FAILED/.test(l.text)&&now-l.t<60).length;
+ $('#socK').innerHTML=`<span>Attack packets, last 60 s<b>${win.length}</b></span><span class="g">Blocked at FW1<b>${win.filter(e=>e.blocked).length}</b></span><span class="r">Reached the network<b>${win.filter(e=>!e.blocked).length}</b></span><span class="r">Failed logins<b>${fails}</b></span>`;
+ let a='';for(const e of T.ev){const age=now-e.t;if(age>2.4||age<0)continue;const A=T.actors.find(x=>x.ip===NL.n2ip(e.src));const o=regionPos(A&&A.region);const mx=(o[0]+HOME[0])/2,my=Math.min(o[1],HOME[1])-90-Math.abs(o[0]-HOME[0])*.12;
+  const k=Math.min(1,age/1.1);const col=e.blocked?'#7f93a0':'#ff453a';const end=e.blocked?.82:1;const q=t=>[(1-t)*(1-t)*o[0]+2*(1-t)*t*mx+t*t*HOME[0],(1-t)*(1-t)*o[1]+2*(1-t)*t*my+t*t*HOME[1]];const P=q(k*end);
+  a+=`<path d="M${o[0]} ${o[1]} Q${mx} ${my} ${HOME[0]} ${HOME[1]}" fill="none" stroke="${col}" stroke-opacity="${(.5*(1-age/2.4)).toFixed(2)}" stroke-width="1.6" ${e.blocked?'stroke-dasharray="4 5"':''}/><circle cx="${P[0].toFixed(1)}" cy="${P[1].toFixed(1)}" r="${e.blocked?3:4}" fill="${col}"/>`;
+  if(e.blocked&&k>=1)a+=`<circle cx="${q(end)[0].toFixed(1)}" cy="${q(end)[1].toFixed(1)}" r="${(4+age*6).toFixed(1)}" fill="none" stroke="#9db0bb" stroke-opacity="${(1-age/2.4).toFixed(2)}"/>`;
+  if(!e.blocked&&k>=1)a+=`<circle cx="${HOME[0]}" cy="${HOME[1]}" r="${(8+age*14).toFixed(1)}" fill="none" stroke="#ff453a" stroke-opacity="${(1-age/2.4).toFixed(2)}"/>`}
+ const ga=$('#tarcs');if(ga)ga.innerHTML=a;
+ let sr='';for(const A of T.actors){if(now<A.start)continue;const o=regionPos(A.region);const live=!A.stop||now<A.stop;sr+=`<circle cx="${o[0]}" cy="${o[1]}" r="5" fill="${live?'#ff453a':'#55656e'}"/><text x="${o[0]+9}" y="${o[1]-8}" fill="#e7b8b5" font-size="12" font-family="ui-monospace,Menlo,monospace">${esc(A.ip)}</text>`}
+ const gs=$('#tsrc');if(gs)gs.innerHTML=sr;
+ const top=T.actors.filter(A=>now>=A.start);$('#socTop').innerHTML=top.length?'<thead><tr><th>Source</th><th>Seen as</th><th>Pkts</th><th>Blocked</th></tr></thead><tbody>'+top.map(A=>`<tr><td>${esc(A.ip)}</td><td>${esc(A.label)}</td><td>${A.sent||0}</td><td>${A.sent?Math.round(100*(A.blocked||0)/A.sent):0}%</td></tr>`).join('')+'</tbody>':'<tbody><tr><td class="mut">No traffic from the Internet so far. Internal threats show up only in the events below.</td></tr></tbody>';
+ const f=$('#socF').value.trim().toLowerCase(),sec=$('#socSec').checked;const L=S.log.filter(l=>(!sec||l.drop||SECRX.test(l.text))&&(!f||(l.dev+' '+l.text).toLowerCase().includes(f))).slice(-160).reverse();
+ const key=L.length+'|'+(L[0]?L[0].t:0)+'|'+f+sec;if(key===socEvKey)return;socEvKey=key;
+ $('#socT').innerHTML='<thead><tr><th>Time</th><th>Device</th><th>Sev</th><th>Event</th></tr></thead><tbody>'+(L.map(l=>{const[c,n]=sevClass(l.text);const tt=Math.floor(l.t),mm=String(Math.floor(tt/60)).padStart(2,'0'),ss=String(tt%60).padStart(2,'0');return `<tr><td class="t">${mm}:${ss}</td><td class="d">${esc(l.dev)}</td><td><span class="sev ${c}">${n}</span></td><td>${esc(l.text)}</td></tr>`}).join('')||'<tr><td colspan="4" class="mut">No matching events.</td></tr>')+'</tbody>'}
+$('#socF').oninput=()=>{socEvKey='';drawSoc()};$('#socSec').onchange=()=>{socEvKey='';drawSoc()};
+$('#socRep').onsubmit=e=>{e.preventDefault();const v=$('#socIn').value.trim().toLowerCase();if(!v)return;NL.S.flags['report:'+v]=true;NL.emit('flags');const m=st.mission,M=$('#socMsg');
+ if(m&&m.report){const ok=SC.reportOk(m,v);M.className='note '+(ok?'ok':'bad');M.textContent=ok?`Report accepted: the evidence points to ${v}.`:`The evidence does not point to "${v}". Look at the events again.`}else{M.className='note';M.textContent='Report filed.'}renderTicket()};
 
 /* ---------- map ---------- */
 const MAPPOS={'ISP-ONT':[500,95],FW1:[500,165],R1:[500,235],CORE:[500,320],'SRV-DNS':[760,290],'SRV-WEB':[800,370],ASW1:[300,430],ASW2:[760,450],'STAFF-PC1':[70,565],'STAFF-PC2':[192,565],'STAFF-PC3':[314,565],'GUEST-KIOSK':[436,565],AP1:[540,460],LAPTOP:[580,570],RECEPTION:[720,570],PRINTER:[850,570],'SPARE-PC':[120,480]};
@@ -2514,7 +2615,7 @@ function openSettings(){if(document.pointerLockElement)document.exitPointerLock(
  $('#s_q').value=CFG.quality;$('#s_sp').value=CFG.speed;$('#sclose').onclick=()=>el.hidden=true;
  const sv=()=>{CFG.quality=$('#s_q').value;CFG.speed=$('#s_sp').value;CFG.sens=+$('#s_se').value;CFG.invert=$('#s_in').checked;CFG.sound=$('#s_so').checked;CFG.guide=$('#s_gd').checked;store.set('cfg',CFG);GFX.quality(qualityOf(CFG.quality));S.hop=SPEEDS[CFG.speed];if(!CFG.sound&&humG)humG.gain.value=0;$$('#spd button').forEach(x=>x.classList.toggle('on',x.dataset.s===CFG.speed))};
  $$('#settings select,#settings input').forEach(i=>i.onchange=sv)}
-$('#bMis').onclick=openMissions;$('#bMap').onclick=()=>toggleMap();$('#bCap').onclick=()=>toggleCap();$('#bAi').onclick=()=>toggleAi();$('#bSet').onclick=openSettings;$('#mapx').onclick=()=>toggleMap(false);$('#capx').onclick=()=>toggleCap(false);$('#aix').onclick=()=>toggleAi(false);
+$('#bSoc').onclick=()=>toggleSoc();$('#socx').onclick=()=>toggleSoc(false);$('#bMis').onclick=openMissions;$('#bMap').onclick=()=>toggleMap();$('#bCap').onclick=()=>toggleCap();$('#bAi').onclick=()=>toggleAi();$('#bSet').onclick=openSettings;$('#mapx').onclick=()=>toggleMap(false);$('#capx').onclick=()=>toggleCap(false);$('#aix').onclick=()=>toggleAi(false);
 $('#tkMin').onclick=()=>{st.tkMin=!st.tkMin;$('#ticket').classList.toggle('min',st.tkMin)};
 
 /* ---------- guide arrow ---------- */
@@ -2552,7 +2653,7 @@ function loop(now){const dt=Math.min(.05,(now-last)/1000);last=now;st.t+=dt;
  scrT-=dt;if(scrT<=0){scrT=.8;drawScreens()}if(boardT>0){boardT-=dt;if(boardT<=0)drawBoard()}
  if(checkT>0){checkT-=dt;if(checkT<=0){checkT=0;renderTicket()}}
  if(Math.floor(st.t*2)!==Math.floor((st.t-dt)*2)&&st.started)renderTicket();
- if(st.mapOpen)drawMapPackets();if(st.capOpen)drawCap();
+ if(st.mapOpen)drawMapPackets();if(st.capOpen)drawCap();if(st.socOpen){socT-=dt;if(socT<=0){socT=.4;drawSoc()}}
  if(humG&&CFG.sound){const inRoom=st.pos[0]<9&&st.pos[2]<10;humG.gain.value+=((st.started?(inRoom?.16:.035):.05)-humG.gain.value)*.05}
  requestAnimationFrame(loop)}
 requestAnimationFrame(loop);
