@@ -258,7 +258,7 @@ function drawMapStatic(){const pos=id=>MAPPOS[id]||[50,50];let s=`<defs><filter 
  for(const d of S.devs){const p=pos(d.id);const ips=NL.l3ifs(d).filter(f=>f.ip&&!f.isSvi).map(f=>N(f.ip));const svis=[...d.svis.values()].filter(f=>f.ip&&d.type==='l3switch').map(f=>'V'+f.vlan+' .'+(f.ip&255));
   const up=d.ifs.some(f=>NL.linkUp(f));s+=`<g class="node ${up?'':'off'}" data-id="${esc(d.id)}" transform="translate(${p[0]},${p[1]})"><rect x="-56" y="-19" width="112" height="38" rx="9"/><use href="#i-${TYPE_ICON[d.type]}" x="-50" y="-12" width="24" height="24"/><text class="nn" x="-22" y="-2">${esc(d.name)}</text><text class="ni" x="-22" y="12">${esc((ips[0]||svis.join(' ')||(d.type.includes('switch')?'L2':'')).slice(0,18))}</text></g>`}
  s+='<g id="mpk"></g>';$('#msvg').innerHTML=s;$$('#msvg .node').forEach(g=>g.onclick=()=>{const d=NL.dev(g.dataset.id);toggleMap(false);openPanel(d)})}
-const PCOL={arp:'#ffbf26',icmp:'#34d4ff',dhcp:'#c07bff',dns:'#5b8cff',http:'#40e070',ssh:'#ff7ad9',ip:'#ddd',eth:'#ccc'};
+const PCOL={arp:'#ffbf26',icmp:'#34d4ff',dhcp:'#c07bff',dns:'#5b8cff',http:'#40e070',ssh:'#ff7ad9',ip:'#ddd',eth:'#ccc',udp:'#ff9a5c'};
 function drawMapPackets(){const g=$('#mpk');if(!g)return;const pos=id=>MAPPOS[id]||[50,50];let s='';for(const v of S.vis){const k=(S.now-v.t0)/(v.t1-v.t0);if(k<0||k>1)continue;const L=v.link;const a=pos(L.a.dev.id),b=pos(L.b.dev.id);const t=v.from===0?k:1-k;
   const x=a[0]+(b[0]-a[0])*t,y=a[1]+(b[1]-a[1])*t;s+=`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="9" fill="${PCOL[v.p]}" opacity=".35" filter="url(#gl)"/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="5" fill="${PCOL[v.p]}"/>`}g.innerHTML=s}
 

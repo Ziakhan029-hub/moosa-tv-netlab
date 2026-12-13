@@ -39,7 +39,7 @@ function mkIf(dev,name,kind){const f={dev,name,kind,mac:mkMac(),ip:0,mask:0,admi
  if(dev.type==='router'||dev.type==='switch'||dev.type==='l3switch')f.admin=dev.type!=='router';
  return f}
 function mkDev(type,name,o={}){const M=MODELS[type];const d={id:o.id||name,type,name,model:M.model,ifs:[],arp:new Map(),mact:new Map(),routes:[],vlans:new Map([[1,'default']]),svis:new Map(),
- pools:[],excl:[],acls:{},snoop:{on:false,vlans:[],binds:new Map(),drops:0},dai:{vlans:[],drops:0},nd:new Map(),pend6:[],r6:[],v6route:false,gw6:null,nat:{over:false,list:null,ifc:null,statics:[],table:new Map(),port:20000},ipRouting:type==='router'||type==='l3switch'||type==='isp',
+ pools:[],excl:[],acls:{},logging:{hosts:[],trap:6,sent:0},ntp:{servers:[],synced:false,stratum:16,ref:0,last:-99},snmp:{comms:{},loc:'',contact:''},snoop:{on:false,vlans:[],binds:new Map(),drops:0},dai:{vlans:[],drops:0},nd:new Map(),pend6:[],r6:[],v6route:false,gw6:null,nat:{over:false,list:null,ifc:null,statics:[],table:new Map(),port:20000},ipRouting:type==='router'||type==='l3switch'||type==='isp',
  gw:0,dns:0,dhcp:false,pending:[],svc:{},fw:null,wifi:null,saved:true,pos:o.pos||null,label:o.label||'',sess:null,
  domain:'',rsa:false,users:{},enSecret:'',vty:{login:null,transport:'all',pass:''},ospf:null,nbrs:[],subs:new Map(),stp:{on:true,prio:32768,mode:'pvst'},bmac:''};
  for(const[n,k]of M.ifs())d.ifs.push(mkIf(d,n,k));
@@ -93,7 +93,8 @@ function disconnect(f){const L=f&&f.link;if(!L)return;L.a.link=null;L.b.link=nul
 function flushMac(f){const d=f.dev;for(const[k,v]of d.mact)if(v.ifc===f)d.mact.delete(k)}
 function onLinkChange(f){const d=f.dev;if(isHostT(d.type)&&d.dhcp&&(f.name==='eth0'||f.name==='wlan0')&&linkUp(f))later(1.2,()=>dhcpStart(d,f));
  if(d.type==='router'&&f.dhcpc&&linkUp(f))later(1.2,()=>dhcpStart(d,f));
- if(isHostT(d.type)&&linkUp(f))later(.8,()=>sendRS(d,f))}
+ if(isHostT(d.type)&&linkUp(f))later(.8,()=>sendRS(d,f));
+ if((d.type==='router'||isSwitchT(d.type))&&d.type!=='ap'&&f.kind!=='wifi'&&f.admin)log(d,f,'link',`%LINK-3-UPDOWN: Interface ${f.name}, changed state to ${linkUp(f)?'up':'down'}`,null,!linkUp(f))}
 
 /* ---------- events/time ---------- */
 function later(dt,fn){const t=S.now+dt;let i=S.ev.length;while(i>0&&S.ev[i-1].t>t)i--;S.ev.splice(i,0,{t,fn})}
@@ -103,7 +104,7 @@ function tick(dt){const end=S.now+dt*S.speed;while(S.ev.length&&S.ev[0].t<=end){
  for(const d of S.devs)if(d.pending.length)d.pending=d.pending.filter(p=>{if(p.dl<S.now){log(d,p.ifc,'drop',`ARP for ${n2ip(p.nh)} timed out, packet dropped`,p.pkt,true);return false}return true});
  const keep=[];for(const v of S.vis)if(v.t1>S.now-.05)keep.push(v);S.vis=keep;
  if(Math.floor(S.now/2)!==Math.floor((S.now-dt*S.speed)/2))ospfWatch();
- if(Math.floor(S.now)!==Math.floor(S.now-dt*S.speed)){hsrpWatch();v6Watch()}
+ if(Math.floor(S.now)!==Math.floor(S.now-dt*S.speed)){hsrpWatch();v6Watch();ntpWatch()}
  for(const d of S.devs)if(d.pend6.length)d.pend6=d.pend6.filter(q=>{if(q.dl<S.now){log(d,q.ifc,'drop',`Neighbor discovery for ${fmt6(q.nh)} failed, packet dropped`,{ip6:q.pkt},true);return false}return true})}
 
 /* ---------- logging ---------- */
@@ -115,9 +116,33 @@ function summary(fr){if(fr.ip6)return sum6(fr.ip6);if(fr.arp)return fr.arp.op===
  if(p.http)return p.http.status?`HTTP ${p.http.status} ${s} → ${t}`:`HTTP GET http://${p.http.host}${p.http.path||'/'} → ${t}`;
  if(p.vty)return p.vty.ans?`${p.vty.kind.toUpperCase()} ${p.vty.ok?'accept':'refused'} ${s} → ${t}`:`${p.vty.kind.toUpperCase()} connect ${s} → ${t}:${p.dport}`;
  if(p.rst)return `TCP RST ${s} → ${t}`;
+ if(p.syslog)return `Syslog ${p.syslog.dev} → ${t}: ${p.syslog.text.slice(0,60)}`;
+ if(p.ntp)return p.ntp.ans?`NTP reply ${s} → ${t} (stratum ${p.ntp.stratum})`:`NTP request ${s} → ${t}`;
+ if(p.snmp)return p.snmp.ans?`SNMP response ${s} → ${t}`:`SNMP ${p.snmp.op==='set'?'set':'get'} ${s} → ${t} community "${p.snmp.comm}" (plain text)`;
  return `IP ${s} → ${t}`}
-function proto(fr){if(fr.ip6)return /^(ns|na|rs|ra)$/.test(fr.ip6.icmp6.type)?'arp':'icmp';if(fr.arp)return 'arp';const p=fr.ip;if(!p)return 'eth';if(p.icmp)return 'icmp';if(p.dhcp)return 'dhcp';if(p.dns)return 'dns';if(p.http)return 'http';if(p.vty)return 'ssh';return 'ip'}
-function log(d,f,kind,text,fr,drop){S.log.push({t:S.now,dev:d.name,ifc:f?f.name:'',kind,text,fr:fr?clone(fr):null,drop:!!drop});if(S.log.length>400)S.log.splice(0,S.log.length-400);emit('log')}
+function proto(fr){if(fr.ip6)return /^(ns|na|rs|ra)$/.test(fr.ip6.icmp6.type)?'arp':'icmp';if(fr.arp)return 'arp';const p=fr.ip;if(!p)return 'eth';if(p.icmp)return 'icmp';if(p.dhcp)return 'dhcp';if(p.dns)return 'dns';if(p.http)return 'http';if(p.vty)return 'ssh';if(p.syslog||p.ntp||p.snmp)return 'udp';return 'ip'}
+function log(d,f,kind,text,fr,drop){S.log.push({t:S.now,dev:d.name,ifc:f?f.name:'',kind,text,fr:fr?clone(fr):null,drop:!!drop});if(S.log.length>400)S.log.splice(0,S.log.length-400);
+ if(d&&d.logging&&d.logging.hosts.length&&text[0]==='%')sysFwd(d,text);emit('log')}
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function clockOf(d){const base=d.ntp&&d.ntp.synced?Date.UTC(2026,11,13,8,0,0):Date.UTC(1993,2,1,0,0,0);return new Date(base+Math.round(S.now*1000))}
+function clockStr(d,full){const t=clockOf(d),z=(n,w=2)=>String(n).padStart(w,'0');const s=`${MON[t.getUTCMonth()]} ${String(t.getUTCDate()).padStart(2,' ')} ${z(t.getUTCHours())}:${z(t.getUTCMinutes())}:${z(t.getUTCSeconds())}.${z(t.getUTCMilliseconds(),3)}`;
+ return (d.ntp&&d.ntp.synced?'':'*')+s+(full?` UTC ${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'][t.getUTCDay()]} ${MON[t.getUTCMonth()]} ${t.getUTCDate()} ${t.getUTCFullYear()}`:'')}
+const sevOf=t=>{const m=String(t).match(/^%[A-Z0-9_]+-(\d)-/);return m?+m[1]:6};
+function sysFwd(d,text){const sev=sevOf(text);if(sev>d.logging.trap)return;const ts=clockStr(d),synced=d.ntp.synced;
+ for(const h of d.logging.hosts)later(0,()=>{const src=srcFor(d,h);if(!src)return;d.logging.sent++;ipOut(d,{src,dst:h,ttl:64,sport:514,dport:514,syslog:{dev:d.name,sev,text,ts,synced}})})}
+function ntpWatch(){for(const d of S.devs){const N=d.ntp;if(!N||!N.servers.length){if(N&&N.synced){N.synced=false;N.stratum=16}continue}
+ if(N.synced&&!N.servers.includes(N.ref)){N.synced=false;N.stratum=16}
+ if(S.now-N.last<(N.synced?30:4))continue;N.last=S.now;const sv=N.servers[0];const src=srcFor(d,sv);if(!src)continue;
+ ipOut(d,{src,dst:sv,ttl:64,sport:123,dport:123,ntp:{id:S.seq++}})}}
+function ntpAns(d,p){const N=d.ntp;if(!N||!N.servers.includes(p.src))return;const was=N.synced;N.synced=true;N.ref=p.src;N.stratum=(p.ntp.stratum||2)+1;
+ if(!was){S.flags['ntp:'+d.name]=true;log(d,null,'link',`%NTP-5-PEERSYNC: NTP synced to peer ${n2ip(p.src)}, clock is now ${clockStr(d)}`);emit('cfg',d)}}
+function snmpAgent(d,p){const q=p.snmp,c=d.snmp.comms[q.comm];
+ if(!c||c.acl&&!aclOk(d,c.acl,p)){log(d,null,'drop',`%SNMP-3-AUTHFAIL: Authentication failure for SNMP req from host ${n2ip(p.src)}`,null,true);return}
+ let ok=true;if(q.op==='set'){if(c.mode!=='rw')ok=false;else if(q.oid==='sysLocation'){d.snmp.loc=q.val;S.flags['snmpset:'+d.name]=true;log(d,null,'drop',`%SNMP-5-SET: sysLocation changed to "${q.val}" by ${n2ip(p.src)} (community ${q.comm})`,null,true);emit('cfg',d)}else if(q.oid==='sysContact'){d.snmp.contact=q.val}else ok=false}
+ const ifs=d.ifs.filter(f=>f.kind!=='wifi').map(f=>({n:f.name,up:ifUp(f)||linkUp(f)}));
+ ipOut(d,{src:p.dst,dst:p.src,ttl:64,sport:161,dport:p.sport,snmp:{id:q.id,ans:1,ok,err:ok?'':(c.mode!=='rw'?'noAccess':'notWritable'),data:{descr:`NetLab OS Software, ${d.model}`,name:d.name,loc:d.snmp.loc,contact:d.snmp.contact,up:Math.round(S.now*100),ifs}}})}
+async function snmpReq(d,ip,comm,op,oid,val){const id=S.seq++;const src=srcFor(d,ip);if(!src)return{err:'noroute'};
+ ipOut(d,{src,dst:ip,ttl:64,sport:30000+(id%9000),dport:161,snmp:{id,comm,op,oid,val}});const a=await wait('snmp'+id,1+60*S.hop);if(!a)return{err:'timeout'};return a}
 
 /* ---------- transmit ---------- */
 function xmit(f,fr){
@@ -354,6 +379,9 @@ const wcHit=(w,ip)=>!w||w.any||((ip&~w.wc)>>>0)===((w.ip&~w.wc)>>>0);
 
 /* ---------- local delivery ---------- */
 function local(d,f,p){
+ if(p.syslog){const L=d.svc.syslog;if(L&&L.on){L.msgs.push({...p.syslog,from:p.src,t:S.now});if(L.msgs.length>300)L.msgs.shift();S.flags['syslog:'+p.syslog.dev]=true;if(p.syslog.synced)S.flags['syslogts:'+p.syslog.dev]=true;emit('flags')}return}
+ if(p.ntp){if(p.ntp.ans)return ntpAns(d,p);if(d.svc.ntp&&d.svc.ntp.on)ipOut(d,{src:p.dst,dst:p.src,ttl:64,sport:123,dport:123,ntp:{id:p.ntp.id,ans:1,stratum:d.svc.ntp.stratum||2},reply:true});return}
+ if(p.snmp){if(p.snmp.ans){wake('snmp'+p.snmp.id,p.snmp);return}if(!isHostT(d.type)&&d.type!=='isp')snmpAgent(d,p);return}
  if(p.icmp){const c=p.icmp;
   if(c.type===8){ipOut(d,{src:p.dst===0xffffffff?f.ip:p.dst,dst:p.src,ttl:64,icmp:{type:0,id:c.id,seq:c.seq},reply:true});return}
   wake('icmp'+c.id+'.'+c.seq,{type:c.type,from:p.src,ttl:p.ttl});return}
@@ -533,6 +561,6 @@ function scan(){return S.devs.filter(d=>d.type==='ap'&&d.wifi.on&&d.wifi.ssid).m
 function reset(){ospfSeen=new Map();hsrpAct.clear();raSig.clear();S.devs=[];S.links=[];S.ev=[];S.vis=[];S.log=[];S.cap=[];S.now=0;S.flags={};S.waiters.clear();emit('reset')}
 
 return{S,BC,ip2n,n2ip,len2mask,mask2len,validMask,same,net,isPrivate,mkDev,dev,ifByName,normIf,svi,l3ifs,ifUp,linkUp,peer,carries,connect,disconnect,
- tick,later,log,summary,vtyOpen,arpAttack,vlRange,parse6,parse6p,fmt6,net6,eui64,llOf,isLL,addrs6,glob6,routes6,lookup6,ping6,sendRS,v6Watch,isMine6,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
+ tick,later,log,summary,vtyOpen,clockStr,sevOf,ntpWatch,snmpReq,arpAttack,vlRange,parse6,parse6p,fmt6,net6,eui64,llOf,isLL,addrs6,glob6,routes6,lookup6,ping6,sendRS,v6Watch,isMine6,hsrpWatch,fwMatch,aclOk,sub,stpRun,bmac,nbrsOf,ospfIfs,rid,ospfWatch,wiringNote,cableBad,proto,routesOf,lookup,ping,resolve,http,dhcpStart,wifiJoin,scan,reset,isSwitchT,isHostT,NET_HOSTS,PUBLIC_DNS,wait,ipOut,srcFor,
  on:f=>S.listeners.push(f),emit}
 })();

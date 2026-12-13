@@ -157,7 +157,7 @@ add(CF,'no ip nat inside source [rest]',(d)=>{d.nat.over=false;d.nat.list=null},
 add(CF,'access-list <n> <rest>',(d,s,a,o)=>aclAdd(d,a[0],a[1],o),'Add an access-list entry');
 add(CF,'no access-list <n>',(d,s,a)=>{delete d.acls[a[0]];NL.emit('cfg',d)},'Delete an access list');
 add(CF+' '+IF+' vlan pool line router nacl','do <rest>',(d,s,a,o)=>{const m=s.mode;s.mode='priv';const r=run(d,a[0],o,true,s);s.mode=m;return r},'Run an exec command');
-add(CF+' '+IF+' vlan pool line router nacl','end',(d,s)=>{s.mode='priv';s.ifs=[]},'Back to privileged mode');
+add(CF+' '+IF+' vlan pool line router nacl','end',(d,s)=>{s.mode='priv';s.ifs=[];NL.log(d,null,'link','%SYS-5-CONFIG_I: Configured from console by '+(d.sess&&d.sess.remote?'vty0':'console'))},'Back to privileged mode');
 add(CF,'exit',(d,s)=>{s.mode='priv'},'Exit configuration mode');
 add(IF+' vlan pool line router nacl','exit',(d,s)=>{s.mode='config';s.ifs=[]},'Exit to global configuration');
 /* interface */
@@ -167,7 +167,7 @@ add(IF,'ip address <ip> <mask>',(d,s,a,o)=>each(s,f=>{if(!needL3(f,o))return;if(
  const clash=NL.l3ifs(d).find(x=>x!==f&&x.ip&&x.mask&&NL.same(x.ip,a[0],x.mask));if(clash)return o(`% ${N(a[0])} overlaps with ${clash.name}`);f.ip=a[0];f.mask=a[1];f.dhcpc=false;NL.emit('cfg',d)}),'Set the IP address');
 add(IF,'ip address dhcp',(d,s,a,o)=>each(s,f=>{if(!needL3(f,o))return;f.dhcpc=true;NL.dhcpStart(d,f)}),'Get the address from DHCP');
 add(IF,'no ip address',(d,s)=>each(s,f=>{f.ip=0;f.mask=0;NL.emit('cfg',d)}),'Remove the IP address');
-add(IF,'shutdown',(d,s,a,o)=>each(s,f=>{f.admin=false;f.err=false;o(`%LINK-5-CHANGED: Interface ${f.name}, changed state to administratively down`);NL.emit('links')}),'Disable the interface');
+add(IF,'shutdown',(d,s,a,o)=>each(s,f=>{f.admin=false;f.err=false;const m=`%LINK-5-CHANGED: Interface ${f.name}, changed state to administratively down`;o(m);NL.log(d,f,'drop',m,null,true);NL.emit('links')}),'Disable the interface');
 add(IF,'no shutdown',(d,s,a,o)=>each(s,f=>{f.admin=true;const up=NL.ifUp(f);o(`%LINK-5-CHANGED: Interface ${f.name}, changed state to ${up?'up':'down'}`);if(up)o(`%LINEPROTO-5-UPDOWN: Line protocol on Interface ${f.name}, changed state to up`);NL.emit('links');if(f.link){const p=NL.peer(f);if(p&&NL.isHostT(p.dev.type)&&p.dev.dhcp)NL.later(1,()=>NL.dhcpStart(p.dev,p))}}),'Enable the interface');
 add(IF,'description <rest>',(d,s,a)=>each(s,f=>{f.desc=a[0]}),'Interface description');
 add(IF,'switchport mode access|trunk',(d,s,a,o)=>each(s,f=>{if(!f.sw)return o('% Not a switch port');f.sw.mode=a[0];NL.emit('cfg',d)}),'Access or trunk');
@@ -315,6 +315,24 @@ add(EX,'show ip dhcp snooping',(d,s,a,o)=>{flag('cmd:'+d.name+':show snooping');
  for(const f of d.ifs)if(f.dhcpTrust)t+=pad(f.name,27)+pad('yes',11)+pad('yes',16)+'unlimited\n';o(t)},'Snooping state and trusted ports');
 add(EX,'show ip arp inspection',(d,s,a,o)=>{flag('cmd:'+d.name+':show arp inspection');let t=' Vlan     Configuration    Operation   ACL Match          Static ACL\n ----     -------------    ---------   ---------          ----------\n';
  for(const v of d.dai.vlans)t+=' '+pad(v,9)+pad('Enabled',17)+pad('Active',12)+'\n';t+=`\n Dropped (no binding): ${d.dai.drops}\n\n Interface        Trust State\n ---------------  -----------\n`;for(const f of d.ifs)if(f.sw&&NL.linkUp(f))t+=' '+pad(f.name,17)+(f.arpTrust?'Trusted':'Untrusted')+'\n';o(t)},'ARP inspection state and drops');
+const LVL=['emergencies','alerts','critical','errors','warnings','notifications','informational','debugging'];
+const netOnly=(d,o)=>{if(NL.isHostT(d.type)){o('% Not supported here');return false}return true};
+add(CF,'logging host <ip>',(d,s,a,o)=>{if(!netOnly(d,o))return;if(!d.logging.hosts.includes(a[0]))d.logging.hosts.push(a[0]);NL.emit('cfg',d)},'Send syslog messages to this server');
+add(CF,'no logging host <ip>',(d,s,a)=>{d.logging.hosts=d.logging.hosts.filter(h=>h!==a[0]);NL.emit('cfg',d)},'Stop sending syslog to this server');
+add(CF,'logging trap <word>',(d,s,a,o)=>{const w=a[0].toLowerCase();let n=/^\d$/.test(w)?+w:LVL.findIndex(l=>l.startsWith(w));if(n<0||n>7)return o('% Levels: 0 emergencies … 6 informational, 7 debugging');d.logging.trap=n;NL.emit('cfg',d)},'Lowest severity sent to the syslog server');
+add(CF,'service timestamps log datetime [rest]',()=>{},'Time-stamp log messages (on by default here)');
+add(CF,'ntp server <ip>',(d,s,a,o)=>{if(!netOnly(d,o))return;if(!d.ntp.servers.includes(a[0]))d.ntp.servers.push(a[0]);d.ntp.last=-99;NL.emit('cfg',d)},'Take the time from this NTP server');
+add(CF,'no ntp server <ip>',(d,s,a)=>{d.ntp.servers=d.ntp.servers.filter(h=>h!==a[0]);NL.ntpWatch();NL.emit('cfg',d)},'Stop using this NTP server');
+add(CF,'snmp-server community <word> ro|rw [rest]',(d,s,a,o)=>{if(!netOnly(d,o))return;const acl=(a[2]||'').trim();d.snmp.comms[a[0]]={mode:a[1],acl:acl?(/^\d+$/.test(acl)?+acl:acl):null};NL.emit('cfg',d)},'SNMP v2c community (a shared password)');
+add(CF,'no snmp-server community <word> [rest]',(d,s,a,o)=>{if(!d.snmp.comms[a[0]])return o(`% Community ${a[0]} does not exist`);delete d.snmp.comms[a[0]];NL.emit('cfg',d)},'Remove an SNMP community');
+add(CF,'snmp-server location <rest>',(d,s,a)=>{d.snmp.loc=a[0];NL.emit('cfg',d)},'Where the device is');
+add(CF,'snmp-server contact <rest>',(d,s,a)=>{d.snmp.contact=a[0];NL.emit('cfg',d)},'Who looks after it');
+add(EX,'show clock',(d,s,a,o)=>{flag('cmd:'+d.name+':show clock');o(NL.clockStr(d,true))},'Device clock');
+add(EX,'show ntp status',(d,s,a,o)=>{flag('cmd:'+d.name+':show ntp');const n=d.ntp;o(n.synced?`Clock is synchronized, stratum ${n.stratum}, reference is ${N(n.ref)}\nnominal freq is 250.0000 Hz, actual freq is 250.0000 Hz, precision is 2**10\nreference time is ${NL.clockStr(d)}`:`Clock is unsynchronized, stratum 16, no reference clock${n.servers.length?'\n(waiting for an answer from '+n.servers.map(N).join(', ')+')':''}`)},'NTP sync state');
+add(EX,'show ntp associations',(d,s,a,o)=>{const n=d.ntp;let t='  address         ref clock       st   when   poll reach  delay  offset   disp\n';for(const h of n.servers){const on=n.synced&&n.ref===h;t+=(on?'*~':' ~')+pad(N(h),16)+pad(on?'.GPS.':'.INIT.',16)+pad(on?n.stratum-1:16,5)+pad(on?Math.floor(NL.S.now-n.last):'-',7)+pad(64,7)+pad(on?377:0,6)+pad(on?'1.2':'0.0',7)+pad(on?'0.3':'0.0',9)+(on?'1.1':'15937.')+'\n'}o(t+' * sys.peer, # selected, + candidate, - outlyer, x falseticker, ~ configured')},'NTP servers');
+add(EX,'show logging',(d,s,a,o)=>{flag('cmd:'+d.name+':show logging');const L=d.logging;let t=`Syslog logging: enabled\n    Console logging: level debugging\n    Buffer logging:  level debugging\n    Trap logging: level ${LVL[L.trap]}, ${L.sent} message lines logged\n`;for(const h of L.hosts)t+=`        Logging to ${N(h)}  (udp port 514)\n`;
+ t+='\nLog Buffer:\n'+NL.S.log.filter(x=>x.dev===d.name&&x.text[0]==='%').slice(-20).map(x=>x.text).join('\n');o(t)},'Local log buffer and syslog targets');
+add(EX,'show snmp community',(d,s,a,o)=>{const E=Object.entries(d.snmp.comms);o(E.length?E.map(([c,v])=>`Community name: ${c}\nCommunity Index: ${c}\nstorage-type: nonvolatile        active\nAccess: ${v.mode==='rw'?'read-write':'read-only'}${v.acl?'\nAccess-list: '+v.acl:''}\n`).join('\n'):'% SNMP agent not enabled (no communities)')},'SNMP communities');
 function showStp(d){if(d.type!=='switch'&&d.type!=='l3switch')return '% Not a switch';NL.stpRun();if(!d.stp.on)return 'Spanning tree instance(s) for vlan 1 does not exist.';const r=d.rootDev||d;
  let t=`VLAN0001\n  Spanning tree enabled protocol ${d.stp.mode==='rapid-pvst'?'rstp':'ieee'}\n  Root ID    Priority    ${r.stp.prio+1}\n             Address     ${NL.bmac(r)}\n`+(r===d?'             This bridge is the root\n':`             Cost        ${d.rootCost}\n             Port        ${d.rootPort?d.rootPort.name:'-'} (${r.name})\n`)+
  `\n  Bridge ID  Priority    ${d.stp.prio+1}  (priority ${d.stp.prio} sys-id-ext 1)\n             Address     ${NL.bmac(d)}\n\nInterface           Role Sts Cost      Prio.Nbr Type\n------------------- ---- --- --------- -------- --------------------------------\n`;
@@ -332,6 +350,9 @@ function runConf(d){const L=['Building configuration...','','Current configurati
  if(d.domain)L.push('ip domain-name '+d.domain);if(d.rsa)L.push('ip ssh version 2');if(d.domain||d.rsa||Object.keys(d.users||{}).length)L.push('!');
  if(d.type==='l3switch'&&d.ipRouting)L.push('ip routing','!');
  if(d.v6route)L.push('ipv6 unicast-routing','!');
+ if(d.logging.trap!==6)L.push('logging trap '+LVL[d.logging.trap]);for(const h of d.logging.hosts)L.push('logging host '+N(h));
+ for(const[c,v]of Object.entries(d.snmp.comms))L.push(`snmp-server community ${c} ${v.mode.toUpperCase()}${v.acl?' '+v.acl:''}`);if(d.snmp.loc)L.push('snmp-server location '+d.snmp.loc);if(d.snmp.contact)L.push('snmp-server contact '+d.snmp.contact);
+ for(const h of d.ntp.servers)L.push('ntp server '+N(h));
  if(d.snoop.vlans.length)L.push('ip dhcp snooping vlan '+d.snoop.vlans.join(','));if(d.snoop.on)L.push('ip dhcp snooping');if(d.dai.vlans.length)L.push('ip arp inspection vlan '+d.dai.vlans.join(','));
  for(const p of d.pools){L.push('ip dhcp pool '+p.name);if(p.mask)L.push(' network '+N(p.net)+' '+N(p.mask));if(p.gw)L.push(' default-router '+N(p.gw));if(p.dns)L.push(' dns-server '+N(p.dns));L.push('!')}
  if(NL.isSwitchT(d.type))for(const[v,n]of d.vlans)if(v!==1)L.push('vlan '+v,' name '+n,'!');
@@ -371,7 +392,7 @@ async function iosTrace(d,t,o){const ip=await target(d,t,o);if(ip===null)return;
 async function hostCmd(d,line,o){const t=line.trim().split(/\s+/);const c=(t[0]||'').toLowerCase();const f=d.ifs.find(x=>x.kind==='wifi'&&x.link)||d.ifs[0];
  const flagCmd=()=>flag('cmd:'+d.name+':'+c);
  if(!c)return;
- if(c==='help'||c==='?')return o('Commands: ipconfig [/all | /renew | /release], ping <host> [-n N], tracert <host>, nslookup <name>, arp -a, curl <url>, ssh -l <user> <host>, telnet <host>, hostname, getmac, cls');
+ if(c==='help'||c==='?')return o('Commands: ipconfig [/all | /renew | /renew6 | /release], ping <host or IPv6> [-n N], tracert <host>, nslookup <name>, arp -a, arp -d, snmpwalk / snmpget -v2c -c <community> <ip>, snmpset -v2c -c <community> <ip> sysLocation.0 s "text", syslog (on a syslog server), curl <url>, ssh -l <user> <host>, telnet <host>, hostname, getmac, cls');
  if(c==='ssh'||c==='telnet')return vtyCmd(d,c,t.slice(1),o);
  if(c==='cls')return o('','clear');
  if(c==='hostname')return o(d.name);
@@ -402,6 +423,17 @@ async function hostCmd(d,line,o){const t=line.trim().split(/\s+/);const c=(t[0]|
  if(c==='tracert'||c==='traceroute'){flagCmd();const ip=await target(d,t[1],o);if(ip===null)return;o(`\nTracing route to ${t[1]} [${N(ip)}]\nover a maximum of 15 hops:\n`);
   for(let h=1;h<=15;h++){const r=await NL.ping(d,ip,{ttl:h,seq:200+h});if(r.err){o(`  ${h}     *        *        *     Request timed out.`);if(h>=4)break;continue}
    o(`  ${h}    ${rtt()} ms    ${rtt()} ms    ${rtt()} ms  ${N(r.from)}`);if(r.type!==11)break}return o('\nTrace complete.')}
+ if(c==='syslog'){flagCmd();const L=d.svc.syslog;if(!L||!L.on)return o(`'syslog' is not recognized: this computer does not run a syslog collector.`);const n=Math.min(40,+(t[1]||25)||25);
+  if(!L.msgs.length)return o('Syslog collector (UDP 514): no messages received yet.');return o('Syslog collector (UDP 514), last '+Math.min(n,L.msgs.length)+' of '+L.msgs.length+' messages:\n\n'+L.msgs.slice(-n).map(m=>`${pad(N(m.from),14)} ${m.ts}: ${m.text}`).join('\n'))}
+ if(c==='snmpwalk'||c==='snmpget'||c==='snmpset'){flagCmd();const ci=t.indexOf('-c');const comm=ci>0?t[ci+1]:null;const rest=t.slice(1).filter((x,i,A)=>!/^-c$|^-v/.test(x)&&A[i-1]!=='-c');const ip=I(rest[0]||'');
+  if(!comm||ip===null)return o(`Usage: ${c} -v2c -c <community> <ip>${c==='snmpset'?' sysLocation.0 s "text"':''}`);
+  const set=c==='snmpset';const oid=set?(rest[1]||'').replace(/\.0$/,''):null;const val=set?line.replace(/^.*?\s[sS]\s+/,'').replace(/^"|"$/g,''):null;
+  const r=await NL.snmpReq(d,ip,comm,set?'set':'get',oid,val);const tgt=NL.S.devs.find(x=>NL.l3ifs(x).some(f=>f.ip===ip));
+  if(!r.ans){flag('snmpfail:'+d.name+'>'+(tgt?tgt.name:N(ip))+':'+comm);return o(r.err==='noroute'?'snmp: no route to host':`Timeout: No Response from ${N(ip)}`)}
+  flag('snmp:'+d.name+'>'+(tgt?tgt.name:N(ip))+':'+comm);
+  if(set){if(!r.ok)return o(`Error in packet.\nReason: ${r.err}\nFailed object: SNMPv2-MIB::${oid}.0`);return o(`SNMPv2-MIB::${oid}.0 = STRING: ${val}`)}
+  const D=r.data;let s=`SNMPv2-MIB::sysDescr.0 = STRING: ${D.descr}\nSNMPv2-MIB::sysUpTime.0 = Timeticks: (${D.up})\nSNMPv2-MIB::sysContact.0 = STRING: ${D.contact}\nSNMPv2-MIB::sysName.0 = STRING: ${D.name}\nSNMPv2-MIB::sysLocation.0 = STRING: ${D.loc}\n`;
+  if(c==='snmpwalk')D.ifs.forEach((f,i)=>{s+=`IF-MIB::ifDescr.${i+1} = STRING: ${f.n}\nIF-MIB::ifOperStatus.${i+1} = INTEGER: ${f.up?'up(1)':'down(2)'}\n`});return o(s)}
  if(c==='nslookup'){flagCmd();if(!t[1])return o('Usage: nslookup <name>');if(!d.dns)return o('*** Default servers are not available');o(`Server:  ${N(d.dns)}\n`);
   const r=await NL.resolve(d,t[1]);if(r.err){flag('nslookup-fail');return o(r.err==='nx'?`*** ${N(d.dns)} can't find ${t[1]}: Non-existent domain`:'DNS request timed out.\n    timeout was 2 seconds.')}
   return o(`Name:    ${t[1]}\nAddress:  ${N(r.ip)}`)}

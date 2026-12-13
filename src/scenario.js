@@ -38,6 +38,7 @@ function build(){NL.reset();const D=NL.mkDev;
   {name:'STAFF',net:I('10.0.10.0'),mask:M(24),gw:I('10.0.10.1'),dns:I('10.0.99.10'),start:I('10.0.10.100'),end:I('10.0.10.199')},
   {name:'GUEST',net:I('10.0.20.0'),mask:M(24),gw:I('10.0.20.1'),dns:I('8.8.8.8'),start:I('10.0.20.100'),end:I('10.0.20.199')}]};
  dh.svc.dns={on:true,fwd:I('8.8.8.8'),records:[{name:'intranet.moosa.local',ip:'10.0.99.20'},{name:'printer.moosa.local',ip:'10.0.10.50'},{name:'dns.moosa.local',ip:'10.0.99.10'}]};
+ dh.svc.syslog={on:true,msgs:[]};dh.svc.ntp={on:true,stratum:2};
  web.svc.web={on:true,title:'Moosa Academy Intranet',body:'Welcome to the staff intranet. Timetables, the lesson library and the IT helpdesk all live here. This page is served by SRV-WEB at 10.0.99.20 in the SERVERS VLAN.'};
  for(const p of[p1,p2,p3,rec,gpc,lap])p.dhcp=true;
  host(pr,'10.0.10.50',24,'10.0.10.1','10.0.99.10');
@@ -51,6 +52,8 @@ function build(){NL.reset();const D=NL.mkDev;
  return{ont,fw,r1,core,a1,a2,dh,web,p1,p2,p3,rec,gpc,pr,ap,lap}}
 
 const d=n=>NL.dev(n);const ip=(n,i)=>NL.n2ip((NL.dev(n).ifs[i||0]||{}).ip||0);
+const roComm=()=>{const c=d('CORE');for(const[k,v]of Object.entries(c.snmp.comms)){if(v.mode!=='ro'||!v.acl||/^(public|private)$/i.test(k))continue;const A=c.acls[v.acl];if(!A)continue;
+ if(NL.aclOk(c,v.acl,{src:NL.ip2n('10.0.99.10')})&&!NL.aclOk(c,v.acl,{src:NL.ip2n('10.0.10.101')}))return k}return null};
 const inNet=(n,pre,ifn)=>{const x=NL.dev(n);const f=ifn?NL.ifByName(x,ifn):x.ifs[0];return !!f&&!!f.ip&&NL.n2ip(f.ip).startsWith(pre)};
 const F=k=>!!NL.S.flags[k];
 const pairUp=(a,an,b,bn)=>{const f=NL.ifByName(d(a),an);const o=f&&NL.peer(f);return !!o&&o.dev.name===b&&(!bn||o.name===bn)&&NL.linkUp(f)};
@@ -235,6 +238,22 @@ const MISSIONS=[
   ['Trust ARP on the uplink Gi0/1 (the real gateway answers from there)',()=>NL.ifByName(d('ASW1'),'Gi0/1').arpTrust&&!NL.ifByName(d('ASW1'),'Fa0/4').arpTrust],
   ['The fake ARPs are dropped and STAFF-PC1 opens http://example.com',()=>d('ASW1').dai.drops>0&&F('http:STAFF-PC1:example.com')]],
  hints:['STAFF-PC1 → arp -a. Compare the MAC of 10.0.10.1 with SPARE-PC → Ports. The capture shows ARP replies from SPARE-PC every second.','On ASW1: conf t → ip arp inspection vlan 10. Watch the log: %SW_DAI drops start at once.','interface g0/1 → ip arp inspection trust. Then on STAFF-PC1: arp -d (clears the poisoned entry) and curl http://example.com. show ip arp inspection counts the drops.']},
+{id:'m23',title:'What time did it break?',lvl:'Syslog + NTP',who:'IT manager',
+ story:'Last night the staff uplink flapped. CORE already sends its log messages to the syslog collector on SRV-DNS (10.0.99.10), but every message says March 1993, so nobody can line them up. SRV-DNS also runs an NTP time server. Fix the clocks, and send R1\'s logs to the same collector.',
+ setup(){const c=d('CORE');c.logging.hosts=[NL.ip2n('10.0.99.10')];const f=NL.ifByName(c,'Gi1/0/1');NL.later(1,()=>NL.log(c,f,'drop','%LINK-3-UPDOWN: Interface Gi1/0/1, changed state to down',null,true));NL.later(4,()=>NL.log(c,f,'link','%LINK-3-UPDOWN: Interface Gi1/0/1, changed state to up'))},
+ goals:[['On SRV-DNS run syslog and look at the timestamps',()=>F('cmd:SRV-DNS:syslog')],
+  ['CORE and R1 synchronise their clocks with NTP server 10.0.99.10',()=>['CORE','R1'].every(n=>d(n).ntp.synced&&NL.n2ip(d(n).ntp.ref)==='10.0.99.10')],
+  ['R1 sends its syslog messages to 10.0.99.10',()=>d('R1').logging.hosts.some(h=>NL.n2ip(h)==='10.0.99.10')],
+  ['The collector receives correctly time-stamped messages from CORE and R1',()=>F('syslogts:CORE')&&F('syslogts:R1')]],
+ hints:['Open SRV-DNS → Terminal → syslog. "*Mar  1 00:00:01" means the switch clock was never set (the * says: not authoritative).','On CORE and on R1: conf t → ntp server 10.0.99.10. After a few seconds show ntp status says "Clock is synchronized".','On R1: logging host 10.0.99.10, then end (that itself logs %SYS-5-CONFIG_I). Run syslog on SRV-DNS again: real dates now.']},
+{id:'m24',title:'Who is reading our switches?',lvl:'SNMP security',who:'Auditor',
+ story:'An audit found that CORE answers SNMP with the community "public" and allows writes. A community is only a shared password, sent in plain text. Show the risk, remove it, and give the monitoring server SRV-DNS its own read-only community that nobody else can use.',
+ setup(){const c=d('CORE');c.snmp.comms={public:{mode:'rw',acl:null}};c.snmp.loc='Server room, rack 1';c.snmp.contact='it@moosa.local'},
+ goals:[['Prove the risk: from SRV-DNS change CORE\'s sysLocation with snmpset and community public',()=>F('snmpset:CORE')],
+  ['Remove the public community from CORE',()=>!d('CORE').snmp.comms.public],
+  ['Add a read-only community limited by a standard ACL to 10.0.99.10',()=>roComm()!==null],
+  ['snmpwalk works from SRV-DNS, and STAFF-PC1 gets no answer with the same community',()=>{const c=roComm();return !!c&&F('snmp:SRV-DNS>CORE:'+c)&&F('snmpfail:STAFF-PC1>CORE:'+c)}]],
+ hints:['On SRV-DNS: snmpset -v2c -c public 10.0.99.1 sysLocation.0 s "hacked". Then snmpwalk -v2c -c public 10.0.99.1. The packet capture shows the community in plain text.','On CORE: conf t → no snmp-server community public → access-list 20 permit host 10.0.99.10','snmp-server community Mon1tor-RO ro 20. Then snmpwalk -v2c -c Mon1tor-RO 10.0.99.1 from SRV-DNS and from STAFF-PC1.']},
 {id:'sandbox',title:'Free play',lvl:'Sandbox',who:'You',story:'The whole office network works. Break it, rebuild it, trace packets, try your own designs.',setup(){},goals:[],hints:['Try: traceroute 8.8.8.8 from a staff PC, then watch the packets in the map view (M).']}
 ];
 // Guide arrow: which device each goal happens at. A function gets {carry:'DEVICE the held cable starts at'}.
@@ -242,7 +261,7 @@ const GO={m1:[c=>c.carry==='RECEPTION'?'ASW2':'RECEPTION','RECEPTION','RECEPTION
  m2:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m3:['ASW1','ASW1','GUEST-KIOSK','GUEST-KIOSK'],m4:['R1','R1','R1','STAFF-PC1'],
  m5:['STAFF-PC2','SRV-DNS','STAFF-PC2'],m6:['AP1','LAPTOP','LAPTOP'],m7:['CORE','CORE','CORE','GUEST-KIOSK'],
  m8:[c=>c.carry==='CORE'?'ASW2':'CORE','ASW2','RECEPTION','RECEPTION'],
- m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],m12:['R1','R1','CORE','STAFF-PC1'],m13:[c=>c.carry==='R1'?'ASW2':'R1','R1','R1','RECEPTION'],m14:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW1','CORE','RECEPTION'],m21:['STAFF-PC2','ASW1','ASW1','STAFF-PC2'],m22:['STAFF-PC1','ASW1','ASW1','STAFF-PC1'],m19:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m20:['R1','CORE','R1','STAFF-PC1'],m16:['CORE','CORE','STAFF-PC1','SRV-DNS'],m17:['R1','FW1','ISP-ONT'],m18:['CORE','CORE','R1','CORE'],m15:[c=>c.carry==='CORE'?'ASW1':'CORE','ASW1','CORE','STAFF-PC1'],
+ m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],m12:['R1','R1','CORE','STAFF-PC1'],m13:[c=>c.carry==='R1'?'ASW2':'R1','R1','R1','RECEPTION'],m14:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW1','CORE','RECEPTION'],m23:['SRV-DNS','CORE','R1','SRV-DNS'],m24:['SRV-DNS','CORE','CORE','SRV-DNS'],m21:['STAFF-PC2','ASW1','ASW1','STAFF-PC2'],m22:['STAFF-PC1','ASW1','ASW1','STAFF-PC1'],m19:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m20:['R1','CORE','R1','STAFF-PC1'],m16:['CORE','CORE','STAFF-PC1','SRV-DNS'],m17:['R1','FW1','ISP-ONT'],m18:['CORE','CORE','R1','CORE'],m15:[c=>c.carry==='CORE'?'ASW1':'CORE','ASW1','CORE','STAFF-PC1'],
  m11:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW2','RECEPTION']};
 // a port-security violation means the kiosk must prove it works again afterwards
 NL.on(t=>{if(t==='psviol')delete NL.S.flags['http:GUEST-KIOSK:example.com'];if(t==='hsrp')delete NL.S.flags['http:STAFF-PC1:example.com']});
