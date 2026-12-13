@@ -141,7 +141,7 @@ function hud(){const h=st.hover;const html=hoverText(h);if(html!==lastHover){$('
 
 /* ---------- device panel ---------- */
 const TYPE_ICON={router:'router',l3switch:'switch',switch:'switch',firewall:'fw',ap:'ap',pc:'pc',laptop:'laptop',server:'server',printer:'printer',isp:'isp'};
-function tabsFor(d){const t=d.type;if(t==='router'||t==='switch'||t==='l3switch')return['Terminal','Ports','Info'];if(t==='firewall')return['Rules','Ports'];if(t==='ap')return['Wireless','Ports'];
+function tabsFor(d){const t=d.type;if(t==='router'||t==='switch'||t==='l3switch')return['Terminal','Ports','Info'];if(t==='firewall')return['Rules','Ports'];if(t==='isp')return['Terminal','Info','Ports'];if(t==='ap')return['Wireless','Ports'];
  if(t==='pc')return['Terminal','IP settings','Browser','Ports'];if(t==='laptop')return['Wi-Fi','Terminal','IP settings','Browser'];if(t==='server')return['Services','IP settings','Terminal','Ports'];if(t==='printer')return['IP settings','Ports'];return['Info','Ports']}
 function openPanel(d,tab){if(!d)return;if(document.pointerLockElement)document.exitPointerLock();st.panel=d;const tabs=tabsFor(d);st.tab=tab&&tabs.includes(tab)?tab:tabs[0];$('#panel').hidden=false;$('#app').classList.add('pan');renderPanel();S.flags['open:'+d.name]=true}
 function closePanel(){st.panel=null;$('#panel').hidden=true;$('#app').classList.remove('pan')}

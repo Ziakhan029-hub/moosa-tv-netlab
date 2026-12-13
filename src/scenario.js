@@ -175,6 +175,29 @@ const MISSIONS=[
   ['Po1 is up: both links bundled (P) and none blocked by STP',()=>['Gi0/1','Gi0/2'].every(n=>{const f=NL.ifByName(d('ASW1'),n);return f.ecSt==='P'&&f.stp!=='BLK'})],
   ['STAFF-PC1 opens http://intranet.moosa.local',()=>F('http:STAFF-PC1:intranet.moosa.local')]],
  hints:['Fiber (4) from CORE Gi1/0/22 to ASW1 Gi0/2. Before bundling, show spanning-tree on ASW1 shows one uplink blocking.','On ASW1: interface range g0/1 - 2 → switchport mode trunk → channel-group 1 mode active','On CORE: interface range gi1/0/1, gi1/0/22 → switchport mode trunk → channel-group 1 mode active. Check with show etherchannel summary.']},
+{id:'m16',title:'Only IT may log in',lvl:'Named ACL',who:'IT security',
+ story:'CORE already accepts SSH (user admin, password Lab-2026), but from every PC in the building. Allow logins only from the IT admin server SRV-DNS (10.0.99.10) with a named standard ACL on the VTY lines.',
+ setup(){const c=d('CORE');c.domain='moosa.local';c.rsa=true;c.users={admin:{secret:'Lab-2026',priv:15}};c.vty={login:'local',transport:'ssh',pass:''}},
+ goals:[['Create a named standard ACL that permits host 10.0.99.10',()=>Object.entries(d('CORE').acls).some(([k,L])=>L.type==='standard'&&L.some(r=>r.action==='permit'&&r.src&&!r.src.any&&NL.n2ip(r.src.ip)==='10.0.99.10'&&r.src.wc===0))],
+  ['Apply it to the VTY lines with access-class … in',()=>{const k=d('CORE').vty.acl;return !!k&&!!d('CORE').acls[k]&&d('CORE').acls[k].type==='standard'}],
+  ['Prove it: ssh from STAFF-PC1 to 10.0.10.1 is refused',()=>!!d('CORE').vty.acl&&F('vtyfail:STAFF-PC1:ssh')],
+  ['SRV-DNS logs in to CORE with ssh',()=>!!d('CORE').vty.acl&&F('ssh:SRV-DNS>CORE')]],
+ hints:['On CORE: conf t → ip access-list standard MGMT → permit host 10.0.99.10 (everything else hits the implicit deny)','line vty 0 4 → access-class MGMT in','On STAFF-PC1 and then on SRV-DNS: ssh -l admin 10.0.10.1 (password Lab-2026)']},
+{id:'m17',title:'Parents need the school website',lvl:'Static NAT',who:'Principal',
+ story:'Parents at home must open the school web page on SRV-WEB (10.0.99.20). It has a private address, so R1 must forward TCP port 80 on its public address 203.0.113.2 to it, and the firewall must let that traffic in. Test it from the Internet side: the ISP-ONT terminal acts as a parent at home.',
+ setup(){},
+ goals:[['R1 forwards TCP 80 on 203.0.113.2 to 10.0.99.20 (static NAT)',()=>d('R1').nat.statics.some(z=>z.proto==='tcp'&&NL.n2ip(z.in)==='10.0.99.20'&&z.inPort===80&&NL.n2ip(z.g)==='203.0.113.2'&&z.gport===80)],
+  ['FW1 lets inbound TCP 80 to 203.0.113.2 through',()=>NL.fwMatch(d('FW1'),{src:NL.ip2n('198.51.100.7'),dst:NL.ip2n('203.0.113.2'),http:{},dport:80},'in')==='allow'],
+  ['From ISP-ONT, curl http://203.0.113.2 shows the school page',()=>F('http:ISP-ONT:203.0.113.2')]],
+ hints:['On R1: conf t → ip nat inside source static tcp 10.0.99.20 80 203.0.113.2 80','Open FW1 → Rules: allow · in · tcp · destination 203.0.113.2 · port 80. The firewall is stateful, so replies are already allowed.','Open ISP-ONT → Terminal → curl http://203.0.113.2. On R1, show ip nat translations lists the static entry.']},
+{id:'m18',title:'A gateway that never goes down',lvl:'HSRP',who:'Network team',
+ story:'Every staff PC uses 10.0.10.1 as its gateway, and only CORE owns it. R1 has just been patched into VLAN 10 as Gi0/2.10 (10.0.10.3). Turn 10.0.10.1 into an HSRP virtual address shared by CORE and R1, with CORE active, then prove that staff stay online when CORE\'s Vlan10 goes down.',
+ setup(){const r=d('R1'),a=d('ASW2');const g=NL.ifByName(r,'Gi0/2');g.admin=true;NL.connect(g,NL.ifByName(a,'Gi0/1'),'cu');NL.ifByName(a,'Gi0/1').sw.mode='trunk';const x=NL.sub(g,10,true);x.vlan=10;x.ip=NL.ip2n('10.0.10.3');x.mask=NL.len2mask(24);x.nat='inside'},
+ goals:[['Move CORE Vlan10 to its own address 10.0.10.2',()=>NL.n2ip(d('CORE').svis.get(10).ip)==='10.0.10.2'],
+  ['HSRP group 1, virtual IP 10.0.10.1, on CORE Vlan10 and R1 Gi0/2.10',()=>{const a=d('CORE').svis.get(10).hsrp,b=(d('R1').subs.get('Gi0/2.10')||{}).hsrp;return !!a&&!!b&&a.grp===b.grp&&NL.n2ip(a.vip)==='10.0.10.1'&&NL.n2ip(b.vip)==='10.0.10.1'}],
+  ['CORE is Active (priority above 100, preempt) and R1 is Standby',()=>{const a=d('CORE').svis.get(10),b=d('R1').subs.get('Gi0/2.10');return a.hsrpState==='Active'&&a.hsrp.prio>100&&a.hsrp.preempt&&!!b&&b.hsrpState==='Standby'}],
+  ['Fail-over: shut CORE Vlan10, then STAFF-PC1 opens http://example.com',()=>!d('CORE').svis.get(10).admin&&(d('R1').subs.get('Gi0/2.10')||{}).hsrpState==='Active'&&F('http:STAFF-PC1:example.com')]],
+ hints:['On CORE: interface vlan 10 → ip address 10.0.10.2 255.255.255.0','Still on Vlan10: standby 1 ip 10.0.10.1 → standby 1 priority 110 → standby 1 preempt. On R1: interface g0/2.10 → standby 1 ip 10.0.10.1','show standby brief on both. Then on CORE: interface vlan 10 → shutdown, and on STAFF-PC1: curl http://example.com']},
 {id:'sandbox',title:'Free play',lvl:'Sandbox',who:'You',story:'The whole office network works. Break it, rebuild it, trace packets, try your own designs.',setup(){},goals:[],hints:['Try: traceroute 8.8.8.8 from a staff PC, then watch the packets in the map view (M).']}
 ];
 // Guide arrow: which device each goal happens at. A function gets {carry:'DEVICE the held cable starts at'}.
@@ -182,9 +205,9 @@ const GO={m1:[c=>c.carry==='RECEPTION'?'ASW2':'RECEPTION','RECEPTION','RECEPTION
  m2:['CORE','CORE','STAFF-PC1','STAFF-PC1'],m3:['ASW1','ASW1','GUEST-KIOSK','GUEST-KIOSK'],m4:['R1','R1','R1','STAFF-PC1'],
  m5:['STAFF-PC2','SRV-DNS','STAFF-PC2'],m6:['AP1','LAPTOP','LAPTOP'],m7:['CORE','CORE','CORE','GUEST-KIOSK'],
  m8:[c=>c.carry==='CORE'?'ASW2':'CORE','ASW2','RECEPTION','RECEPTION'],
- m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],m12:['R1','R1','CORE','STAFF-PC1'],m13:[c=>c.carry==='R1'?'ASW2':'R1','R1','R1','RECEPTION'],m14:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW1','CORE','RECEPTION'],m15:[c=>c.carry==='CORE'?'ASW1':'CORE','ASW1','CORE','STAFF-PC1'],
+ m9:['ASW1','GUEST-KIOSK',c=>c.carry==='LAPTOP'?'ASW1':'LAPTOP',c=>c.carry==='GUEST-KIOSK'?'ASW1':'GUEST-KIOSK'],m10:['CORE','CORE','CORE','STAFF-PC1'],m12:['R1','R1','CORE','STAFF-PC1'],m13:[c=>c.carry==='R1'?'ASW2':'R1','R1','R1','RECEPTION'],m14:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW1','CORE','RECEPTION'],m16:['CORE','CORE','STAFF-PC1','SRV-DNS'],m17:['R1','FW1','ISP-ONT'],m18:['CORE','CORE','R1','CORE'],m15:[c=>c.carry==='CORE'?'ASW1':'CORE','ASW1','CORE','STAFF-PC1'],
  m11:[c=>c.carry==='ASW1'?'ASW2':'ASW1','ASW2','RECEPTION']};
 // a port-security violation means the kiosk must prove it works again afterwards
-NL.on(t=>{if(t==='psviol')delete NL.S.flags['http:GUEST-KIOSK:example.com']});
+NL.on(t=>{if(t==='psviol')delete NL.S.flags['http:GUEST-KIOSK:example.com'];if(t==='hsrp')delete NL.S.flags['http:STAFF-PC1:example.com']});
 for(const m of MISSIONS)m.go=GO[m.id]||[];
 return{build,MISSIONS,probe}})();
